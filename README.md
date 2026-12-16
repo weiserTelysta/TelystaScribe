@@ -1,13 +1,8 @@
-<div align="center">
-  <img src="src-tauri/icons/icon.png" alt="TelystaScribe" width="108" />
-  <h1>TelystaScribe</h1>
-  <p><strong>Scanned Historical Literature OCR Proofreading & Standalone Professional EPUB 3 Studio</strong></p>
-  <p>
-    <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
-  </p>
-</div>
+# TelystaScribe
 
----
+**English** | [简体中文](README.zh-CN.md)
+
+Scanned Historical Literature OCR Proofreading & Standalone Professional EPUB 3 Studio.
 
 **TelystaScribe** is a cross-platform desktop and CLI application (macOS & Windows) built with a shared **Rust** core, **Tauri v2**, and **React + TypeScript + Tailwind CSS**.
 

@@ -1,13 +1,8 @@
-<div align="center">
-  <img src="src-tauri/icons/icon.png" alt="TelystaScribe" width="108" />
-  <h1>TelystaScribe</h1>
-  <p><strong>扫描版历史文献 OCR 校对与独立专业 EPUB 3 排版工作台</strong></p>
-  <p>
-    <a href="README.md">English</a> | <strong>简体中文</strong>
-  </p>
-</div>
+# TelystaScribe
 
----
+[English](README.md) | **简体中文**
+
+扫描版历史文献 OCR 校对与独立专业 EPUB 3 排版工作台。
 
 **TelystaScribe** 是一款跨平台桌面端与命令行应用（支持 macOS 与 Windows），基于共享 **Rust** 核心引擎、**Tauri v2** 以及 **React + TypeScript + Tailwind CSS** 构建，同时完整保留 v0.2 项目目录、分章 Markdown 导出与全部 CLI 子命令向后兼容。
 
