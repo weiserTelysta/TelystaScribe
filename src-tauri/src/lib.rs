@@ -82,13 +82,23 @@ struct ActiveWorker {
     detail: String,
 }
 
+async fn blocking<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("后台任务执行失败：{e}"))?
+}
+
 struct AppState {
     data_dir: PathBuf,
     queue: Mutex<Option<Queue>>,
     queue_worker: Mutex<Option<ActiveWorker>>,
     project_ocr_pauses: Mutex<HashMap<PathBuf, Arc<AtomicBool>>>,
     ai_proofread_pauses: Mutex<HashMap<PathBuf, Arc<AtomicBool>>>,
-    pdf_worker: PdfRenderWorker,
+    pdf_worker: Arc<PdfRenderWorker>,
 }
 
 impl AppState {
@@ -102,7 +112,7 @@ impl AppState {
             queue_worker: Mutex::new(None),
             project_ocr_pauses: Mutex::new(HashMap::new()),
             ai_proofread_pauses: Mutex::new(HashMap::new()),
-            pdf_worker: PdfRenderWorker::new(),
+            pdf_worker: Arc::new(PdfRenderWorker::new()),
         })
     }
 }
@@ -273,22 +283,27 @@ fn summarize_blocks(book: &Project) -> Result<(Vec<ChapterSummary>, Vec<BlockSum
 }
 
 #[tauri::command]
-fn list_library(state: State<'_, AppState>) -> Vec<ProjectSummary> {
-    project::list_projects(&state.data_dir)
+async fn list_library(state: State<'_, AppState>) -> Result<Vec<ProjectSummary>, String> {
+    let dir = state.data_dir.clone();
+    blocking(move || Ok(project::list_projects(&dir))).await
 }
 
 #[tauri::command]
-fn get_pdf_page_count(path: String) -> Result<u32, String> {
-    pdf::page_count(Path::new(&path))
+async fn get_pdf_page_count(path: String) -> Result<u32, String> {
+    blocking(move || pdf::page_count(Path::new(&path))).await
 }
 
 #[tauri::command]
-fn open_project(root: String, state: State<'_, AppState>) -> Result<ProjectDetail, String> {
-    let book = Project::open(Path::new(&root))?;
-    if let Ok(bytes) = serde_json::to_vec(&book.root) {
-        let _ = project::write_atomic(&state.data_dir.join("last-project.json"), &bytes, true);
-    }
-    Ok(project_detail(&book))
+async fn open_project(root: String, state: State<'_, AppState>) -> Result<ProjectDetail, String> {
+    let data_dir = state.data_dir.clone();
+    blocking(move || {
+        let book = Project::open(Path::new(&root))?;
+        if let Ok(bytes) = serde_json::to_vec(&book.root) {
+            let _ = project::write_atomic(&data_dir.join("last-project.json"), &bytes, true);
+        }
+        Ok(project_detail(&book))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -303,94 +318,106 @@ fn get_last_project(state: State<'_, AppState>) -> Option<String> {
 }
 
 #[tauri::command]
-fn create_ocr_project(
+async fn create_ocr_project(
     source_path: String,
     title: String,
     page_range: String,
     profile: reading::BookProfile,
     state: State<'_, AppState>,
 ) -> Result<ProjectDetail, String> {
-    let source = Path::new(&source_path);
-    let count = pdf::page_count(source)?;
-    let pages = project::page_ranges(&page_range, count)?;
     let dir = state.data_dir.join("projects");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let folder = tempfile::Builder::new()
-        .prefix("book-")
-        .tempdir_in(&dir)
-        .map_err(|e| e.to_string())?;
-    let book = Project::create(folder.path(), source, count, pages, title.clone())?;
-    let mut meta = book.book_meta();
-    meta.title = title.trim().to_owned();
-    meta.profile = profile;
-    book.save_book_meta(&meta)?;
-    let _ = folder.keep();
-    Ok(project_detail(&book))
+    blocking(move || {
+        let source = Path::new(&source_path);
+        let count = pdf::page_count(source)?;
+        let pages = project::page_ranges(&page_range, count)?;
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let folder = tempfile::Builder::new()
+            .prefix("book-")
+            .tempdir_in(&dir)
+            .map_err(|e| e.to_string())?;
+        let book = Project::create(folder.path(), source, count, pages, title.clone())?;
+        let mut meta = book.book_meta();
+        meta.title = title.trim().to_owned();
+        meta.profile = profile;
+        book.save_book_meta(&meta)?;
+        let _ = folder.keep();
+        Ok(project_detail(&book))
+    })
+    .await
 }
 
 #[tauri::command]
-fn create_standalone_markdown_project(
+async fn create_standalone_markdown_project(
     markdown_path: String,
     title: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<ProjectDetail, String> {
     let dir = state.data_dir.join("projects");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let folder = tempfile::Builder::new()
-        .prefix("book-")
-        .tempdir_in(&dir)
-        .map_err(|e| e.to_string())?;
-    let book = book::import_markdown_file(folder.path(), Path::new(&markdown_path), title)?;
-    let _ = folder.keep();
-    Ok(project_detail(&book))
+    blocking(move || {
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let folder = tempfile::Builder::new()
+            .prefix("book-")
+            .tempdir_in(&dir)
+            .map_err(|e| e.to_string())?;
+        let book = book::import_markdown_file(folder.path(), Path::new(&markdown_path), title)?;
+        let _ = folder.keep();
+        Ok(project_detail(&book))
+    })
+    .await
 }
 
 #[tauri::command]
-fn create_blank_epub_project(
+async fn create_blank_epub_project(
     title: String,
     author: String,
     profile: reading::BookProfile,
     state: State<'_, AppState>,
 ) -> Result<ProjectDetail, String> {
     let dir = state.data_dir.join("projects");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let folder = tempfile::Builder::new()
-        .prefix("book-")
-        .tempdir_in(&dir)
-        .map_err(|e| e.to_string())?;
-    let book = book::import_markdown_text(
-        folder.path(),
-        title.trim(),
-        &format!("# 第一章\n\n在此输入正文内容。"),
-        None,
-    )?;
-    let mut meta = book.book_meta();
-    meta.author = author.trim().to_owned();
-    meta.profile = profile;
-    book.save_book_meta(&meta)?;
-    let _ = folder.keep();
-    Ok(project_detail(&book))
+    blocking(move || {
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let folder = tempfile::Builder::new()
+            .prefix("book-")
+            .tempdir_in(&dir)
+            .map_err(|e| e.to_string())?;
+        let book = book::import_markdown_text(
+            folder.path(),
+            title.trim(),
+            "# 第一章\n\n在此输入正文内容。",
+            None,
+        )?;
+        let mut meta = book.book_meta();
+        meta.author = author.trim().to_owned();
+        meta.profile = profile;
+        book.save_book_meta(&meta)?;
+        let _ = folder.keep();
+        Ok(project_detail(&book))
+    })
+    .await
 }
 
 #[tauri::command]
-fn import_epub_project(
+async fn import_epub_project(
     epub_path: String,
     state: State<'_, AppState>,
 ) -> Result<ProjectDetail, String> {
     let dir = state.data_dir.join("projects");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let folder = tempfile::Builder::new()
-        .prefix("book-")
-        .tempdir_in(&dir)
-        .map_err(|e| e.to_string())?;
-    let book = book::import_epub_file(folder.path(), Path::new(&epub_path))?;
-    let _ = folder.keep();
-    Ok(project_detail(&book))
+    blocking(move || {
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let folder = tempfile::Builder::new()
+            .prefix("book-")
+            .tempdir_in(&dir)
+            .map_err(|e| e.to_string())?;
+        let book = book::import_epub_file(folder.path(), Path::new(&epub_path))?;
+        let _ = folder.keep();
+        Ok(project_detail(&book))
+    })
+    .await
 }
 
 #[tauri::command]
-fn get_chunk_statuses(root: String) -> Result<Vec<ChunkStatus>, String> {
-    Ok(Project::open(Path::new(&root))?.chunk_statuses())
+async fn get_chunk_statuses(root: String) -> Result<Vec<ChunkStatus>, String> {
+    blocking(move || Ok(Project::open(Path::new(&root))?.chunk_statuses())).await
 }
 
 #[tauri::command]
@@ -654,134 +681,172 @@ fn re_ocr_single_page(
     Ok(())
 }
 
+fn read_single_reading_page(book: &Project, number: u32) -> Option<reading::Page> {
+    let markdown = book.read_page(number).ok()??;
+    let layout_path = book
+        .root
+        .join("pages")
+        .join(format!("{number:05}"))
+        .join("layout.json");
+    let layout = fs::read(layout_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    Some(reading::Page {
+        number,
+        markdown: markdown.replace("\r\n", "\n").replace('\r', "\n"),
+        assets_dir: book.assets_dir(number),
+        boundary: book.boundary(number).unwrap_or_default(),
+        layout,
+    })
+}
+
 #[tauri::command]
-fn load_page_data(root: String, page: u32) -> Result<PagePayload, String> {
-    let book = Project::open(Path::new(&root))?;
-    let mut view = book.view_state();
-    view.page = page;
-    let _ = book.save_view_state(&view);
+async fn load_page_data(root: String, page: u32) -> Result<PagePayload, String> {
+    blocking(move || {
+        let book = Project::open(Path::new(&root))?;
+        let mut view = book.view_state();
+        if view.page != page {
+            view.page = page;
+            let _ = book.save_view_state(&view);
+        }
 
-    let review_state = book.review_state();
-    let is_reviewed = review_state.reviewed_pages.contains(&page);
+        let review_state = book.review_state();
+        let is_reviewed = review_state.reviewed_pages.contains(&page);
 
-    if book.is_standalone() {
-        let structure = book.structure_config();
-        let idx = (page as usize).saturating_sub(1);
-        let text = structure
-            .standalone_chapters
-            .get(idx)
-            .map(|c| c.markdown.clone());
-        let (_, all_blocks) = summarize_blocks(&book).unwrap_or_default();
-        let blocks = all_blocks.into_iter().filter(|b| b.page == page).collect();
-        return Ok(PagePayload {
-            page,
-            text,
-            original_ocr: None,
-            is_edited: false,
-            boundary: Boundary::Separate,
-            auto_join: None,
-            has_adjacent_previous: false,
-            previous_tail: String::new(),
-            is_reviewed,
-            blocks,
-        });
-    }
-
-    let text = book.read_page(page)?;
-    let original_ocr = book.original_markdown(page)?;
-    let is_edited = book.is_edited(page);
-    let boundary = book.boundary(page)?;
-    let pos = book.pages.binary_search(&page).ok();
-    let has_adjacent_previous = pos
-        .filter(|&i| i > 0)
-        .is_some_and(|i| book.pages[i - 1].checked_add(1) == Some(page));
-    let previous_tail = if has_adjacent_previous {
-        let prev = book.read_page(page - 1).ok().flatten().unwrap_or_default();
-        let trimmed = prev.trim_end();
-        let start = trimmed.char_indices().rev().nth(27).map_or(0, |(p, _)| p);
-        trimmed[start..].replace(['\n', '\r'], " ")
-    } else {
-        String::new()
-    };
-
-    let auto_join = if has_adjacent_previous {
-        if let Ok(pages) = book.studio_pages() {
-            let meta = book.book_meta();
+        if book.is_standalone() {
             let structure = book.structure_config();
-            reading::auto_join_decision(&pages, page, meta.profile, Some(&structure.block_overrides))
+            let idx = (page as usize).saturating_sub(1);
+            let text = structure
+                .standalone_chapters
+                .get(idx)
+                .map(|c| c.markdown.clone());
+            let (_, all_blocks) = summarize_blocks(&book).unwrap_or_default();
+            let blocks = all_blocks.into_iter().filter(|b| b.page == page).collect();
+            return Ok(PagePayload {
+                page,
+                text,
+                original_ocr: None,
+                is_edited: false,
+                boundary: Boundary::Separate,
+                auto_join: None,
+                has_adjacent_previous: false,
+                previous_tail: String::new(),
+                is_reviewed,
+                blocks,
+            });
+        }
+
+        let text = book.read_page(page)?;
+        let original_ocr = book.original_markdown(page)?;
+        let is_edited = book.is_edited(page);
+        let boundary = book.boundary(page)?;
+        let pos = book.pages.binary_search(&page).ok();
+        let has_adjacent_previous = pos
+            .filter(|&i| i > 0)
+            .is_some_and(|i| book.pages[i - 1].checked_add(1) == Some(page));
+        let previous_tail = if has_adjacent_previous {
+            let prev = book.read_page(page - 1).ok().flatten().unwrap_or_default();
+            let trimmed = prev.trim_end();
+            let start = trimmed.char_indices().rev().nth(27).map_or(0, |(p, _)| p);
+            trimmed[start..].replace(['\n', '\r'], " ")
+        } else {
+            String::new()
+        };
+
+        // O(1) disk read: load only [page - 1, page] instead of the whole book!
+        let auto_join = if has_adjacent_previous {
+            let mut pair = Vec::with_capacity(2);
+            if let Some(p_prev) = read_single_reading_page(&book, page - 1) {
+                pair.push(p_prev);
+            }
+            if let Some(p_curr) = read_single_reading_page(&book, page) {
+                pair.push(p_curr);
+            }
+            if pair.len() == 2 {
+                let meta = book.book_meta();
+                let structure = book.structure_config();
+                reading::auto_join_decision(
+                    &pair,
+                    page,
+                    meta.profile,
+                    Some(&structure.block_overrides),
+                )
+            } else {
+                None
+            }
         } else {
             None
-        }
-    } else {
-        None
-    };
-
-    let blocks = if let Some(ref current_text) = text {
-        let page_obj = reading::Page {
-            number: page,
-            markdown: current_text.replace("\r\n", "\n").replace('\r', "\n"),
-            assets_dir: book.assets_dir(page),
-            boundary,
-            layout: reading::Layout::default(),
         };
-        let meta = book.book_meta();
-        let structure = book.structure_config();
-        reading::sections_with_options(
-            &[page_obj],
-            &meta.title,
-            meta.profile,
-            Some(&structure.block_overrides),
-        )
-        .map(|secs| {
-            secs.into_iter()
-                .flat_map(|s| {
-                    s.blocks
-                        .into_iter()
-                        .map(|b| BlockSummary {
-                            key: reading::block_key(page, b.block_index),
-                            page,
-                            block_index: b.block_index,
-                            kind: match &b.kind {
-                                reading::Kind::Heading(1) => "heading1",
-                                reading::Kind::Heading(2) => "heading2",
-                                reading::Kind::Heading(_) => "heading3",
-                                reading::Kind::PoemTitle => "poem_title",
-                                reading::Kind::Verse(_) => "verse",
-                                reading::Kind::NoteHeading => "note_heading",
-                                reading::Kind::Quote => "quote",
-                                reading::Kind::Caption => "caption",
-                                reading::Kind::Ignored => "ignore",
-                                reading::Kind::Structure => "structure",
-                                reading::Kind::Text if b.in_notes => "note",
-                                reading::Kind::Text => "paragraph",
-                            }
-                            .into(),
-                            in_notes: b.in_notes,
-                            join: b.join,
-                            text: b.text.to_owned(),
-                            preview: b.text.replace('\n', " ").chars().take(64).collect(),
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
 
-    Ok(PagePayload {
-        page,
-        text,
-        original_ocr,
-        is_edited,
-        boundary,
-        auto_join,
-        has_adjacent_previous,
-        previous_tail,
-        is_reviewed,
-        blocks,
+        let blocks = if let Some(ref current_text) = text {
+            let page_obj = reading::Page {
+                number: page,
+                markdown: current_text.replace("\r\n", "\n").replace('\r', "\n"),
+                assets_dir: book.assets_dir(page),
+                boundary,
+                layout: reading::Layout::default(),
+            };
+            let meta = book.book_meta();
+            let structure = book.structure_config();
+            reading::sections_with_options(
+                &[page_obj],
+                &meta.title,
+                meta.profile,
+                Some(&structure.block_overrides),
+            )
+            .map(|secs| {
+                secs.into_iter()
+                    .flat_map(|s| {
+                        s.blocks
+                            .into_iter()
+                            .map(|b| BlockSummary {
+                                key: reading::block_key(page, b.block_index),
+                                page,
+                                block_index: b.block_index,
+                                kind: match &b.kind {
+                                    reading::Kind::Heading(1) => "heading1",
+                                    reading::Kind::Heading(2) => "heading2",
+                                    reading::Kind::Heading(_) => "heading3",
+                                    reading::Kind::PoemTitle => "poem_title",
+                                    reading::Kind::Verse(_) => "verse",
+                                    reading::Kind::NoteHeading => "note_heading",
+                                    reading::Kind::Quote => "quote",
+                                    reading::Kind::Caption => "caption",
+                                    reading::Kind::Ignored => "ignore",
+                                    reading::Kind::Structure => "structure",
+                                    reading::Kind::Text if b.in_notes => "note",
+                                    reading::Kind::Text => "paragraph",
+                                }
+                                .into(),
+                                in_notes: b.in_notes,
+                                join: b.join,
+                                text: b.text.to_owned(),
+                                preview: b.text.replace('\n', " ").chars().take(64).collect(),
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+
+        Ok(PagePayload {
+            page,
+            text,
+            original_ocr,
+            is_edited,
+            boundary,
+            auto_join,
+            has_adjacent_previous,
+            previous_tail,
+            is_reviewed,
+            blocks,
+        })
     })
+    .await
 }
 
 #[tauri::command]
@@ -826,76 +891,93 @@ fn toggle_page_reviewed(root: String, page: u32, reviewed: bool) -> Result<Revie
 }
 
 #[tauri::command]
-fn render_pdf_page_png(
+async fn render_pdf_page_png(
     root: String,
     page: u32,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
-    let book = Project::open(Path::new(&root))?;
-    if book.is_standalone() {
-        return Err("独立 EPUB 项目没有原稿 PDF 页面。".into());
-    }
-    state.pdf_worker.render(book.source, page)
+    let worker = state.pdf_worker.clone();
+    blocking(move || {
+        let book = Project::open(Path::new(&root))?;
+        if book.is_standalone() {
+            return Err("独立 EPUB 项目没有原稿 PDF 页面。".into());
+        }
+        worker.render(book.source, page)
+    })
+    .await
 }
 
 #[tauri::command]
-fn run_static_review(root: String) -> Result<ReviewState, String> {
-    let book = Project::open(Path::new(&root))?;
-    let pages = book.studio_pages()?;
-    let source = if book.is_standalone() {
-        Path::new("")
-    } else {
-        book.source.as_path()
-    };
-    let (findings, warning) = review::inspect(&pages, source, None);
-    let mut state = book.review_state();
-    state.findings = findings;
-    state.warning = warning;
-    book.save_review_state(&state)?;
-    Ok(state)
+async fn run_static_review(root: String) -> Result<ReviewState, String> {
+    blocking(move || {
+        let book = Project::open(Path::new(&root))?;
+        let pages = book.studio_pages()?;
+        let source = if book.is_standalone() {
+            Path::new("")
+        } else {
+            book.source.as_path()
+        };
+        let (findings, warning) = review::inspect(&pages, source, None);
+        let mut state = book.review_state();
+        state.findings = findings;
+        state.warning = warning;
+        book.save_review_state(&state)?;
+        Ok(state)
+    })
+    .await
 }
 
 #[tauri::command]
-fn search_book(root: String, query: String, case_sensitive: bool) -> Result<Vec<SearchMatch>, String> {
-    Project::open(Path::new(&root))?.search_text(&query, case_sensitive)
+async fn search_book(
+    root: String,
+    query: String,
+    case_sensitive: bool,
+) -> Result<Vec<SearchMatch>, String> {
+    blocking(move || Project::open(Path::new(&root))?.search_text(&query, case_sensitive)).await
 }
 
 #[tauri::command]
-fn replace_book_all(
+async fn replace_book_all(
     root: String,
     query: String,
     replacement: String,
     case_sensitive: bool,
 ) -> Result<(usize, usize), String> {
-    Project::open(Path::new(&root))?.replace_all(&query, &replacement, case_sensitive)
+    blocking(move || {
+        Project::open(Path::new(&root))?.replace_all(&query, &replacement, case_sensitive)
+    })
+    .await
 }
 
 #[tauri::command]
-fn get_book_studio_state(root: String) -> Result<BookStudioState, String> {
-    let book = Project::open(Path::new(&root))?;
-    let meta = book.book_meta();
-    let structure = book.structure_config();
-    let theme_css = book.theme_css();
-    let cover_data_url = meta.cover.as_deref().and_then(|rel| {
-        let full = book.root.join(rel);
-        let bytes = fs::read(&full).ok()?;
-        let ext = full.extension()?.to_str()?.to_ascii_lowercase();
-        let mime = match ext.as_str() {
-            "png" => "image/png",
-            "gif" => "image/gif",
-            _ => "image/jpeg",
-        };
-        Some(format!("data:{mime};base64,{}", ai::base64_encode(&bytes)))
-    });
-    let (toc, blocks) = summarize_blocks(&book).unwrap_or_default();
-    Ok(BookStudioState {
-        meta,
-        structure,
-        theme_css,
-        cover_data_url,
-        toc,
-        blocks,
+async fn get_book_studio_state(root: String) -> Result<BookStudioState, String> {
+    blocking(move || {
+        let book = Project::open(Path::new(&root))?;
+        let meta = book.book_meta();
+        let structure = book.structure_config();
+        let theme_css = book.theme_css();
+        let cover_data_url = meta.cover.as_deref().and_then(|rel| {
+            let full = book.root.join(rel);
+            let bytes = fs::read(&full).ok()?;
+            let ext = full.extension()?.to_str()?.to_ascii_lowercase();
+            let mime = match ext.as_str() {
+                "png" => "image/png",
+                "gif" => "image/gif",
+                _ => "image/jpeg",
+            };
+            Some(format!("data:{mime};base64,{}", ai::base64_encode(&bytes)))
+        });
+        let (toc, blocks) = summarize_blocks(&book).unwrap_or_default();
+        Ok(BookStudioState {
+            meta,
+            structure,
+            theme_css,
+            cover_data_url,
+            toc,
+            blocks,
+        })
     })
+    .await
 }
 
 #[tauri::command]
@@ -924,75 +1006,88 @@ fn set_book_cover(root: String, image_path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn compile_page_preview(
+async fn compile_page_preview(
     root: String,
     page: u32,
     draft_text: Option<String>,
 ) -> Result<CompiledPreview, String> {
-    let book = Project::open(Path::new(&root))?;
-    let meta = book.book_meta();
-    let structure = book.structure_config();
-    let css = book.theme_css();
+    blocking(move || {
+        let book = Project::open(Path::new(&root))?;
+        let meta = book.book_meta();
+        let structure = book.structure_config();
+        let css = book.theme_css();
 
-    let (markdown, assets_dir, boundary, layout) = if book.is_standalone() {
-        let idx = (page as usize).saturating_sub(1);
-        let text = draft_text.unwrap_or_else(|| {
-            structure
-                .standalone_chapters
-                .get(idx)
-                .map(|c| c.markdown.clone())
-                .unwrap_or_default()
-        });
-        let assets_root = book.root.join("assets");
-        (
-            text,
-            assets_root.is_dir().then_some(assets_root),
-            Boundary::Separate,
-            reading::Layout::default(),
-        )
-    } else {
-        let text = match draft_text {
-            Some(t) => t,
-            None => book.read_page(page)?.unwrap_or_default(),
+        let (markdown, assets_dir, boundary, layout) = if book.is_standalone() {
+            let idx = (page as usize).saturating_sub(1);
+            let text = draft_text.unwrap_or_else(|| {
+                structure
+                    .standalone_chapters
+                    .get(idx)
+                    .map(|c| c.markdown.clone())
+                    .unwrap_or_default()
+            });
+            let assets_root = book.root.join("assets");
+            (
+                text,
+                assets_root.is_dir().then_some(assets_root),
+                Boundary::Separate,
+                reading::Layout::default(),
+            )
+        } else {
+            let text = match draft_text {
+                Some(t) => t,
+                None => book.read_page(page)?.unwrap_or_default(),
+            };
+            let boundary = book.boundary(page).unwrap_or_default();
+            let layout_path = book
+                .root
+                .join("pages")
+                .join(format!("{page:05}"))
+                .join("layout.json");
+            let layout = fs::read(layout_path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default();
+            (text, book.assets_dir(page), boundary, layout)
         };
-        let boundary = book.boundary(page).unwrap_or_default();
-        let layout_path = book.root.join("pages").join(format!("{page:05}")).join("layout.json");
-        let layout = fs::read(layout_path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        (text, book.assets_dir(page), boundary, layout)
-    };
 
-    let page_obj = reading::Page {
-        number: page,
-        markdown: markdown.replace("\r\n", "\n").replace('\r', "\n"),
-        assets_dir,
-        boundary,
-        layout,
-    };
-    epub::compile_single_page_preview(
-        &meta,
-        &css,
-        Some(&structure.block_overrides),
-        page_obj,
-    )
+        let page_obj = reading::Page {
+            number: page,
+            markdown: markdown.replace("\r\n", "\n").replace('\r', "\n"),
+            assets_dir,
+            boundary,
+            layout,
+        };
+        epub::compile_single_page_preview(
+            &meta,
+            &css,
+            Some(&structure.block_overrides),
+            page_obj,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
-fn compile_chapter_preview(root: String, chapter_index: usize) -> Result<CompiledPreview, String> {
-    let book = Project::open(Path::new(&root))?;
-    let pages = book.studio_pages()?;
-    let meta = book.book_meta();
-    let structure = book.structure_config();
-    let css = book.theme_css();
-    epub::compile_preview(
-        &meta,
-        &css,
-        Some(&structure.block_overrides),
-        &pages,
-        chapter_index,
-    )
+async fn compile_chapter_preview(
+    root: String,
+    chapter_index: usize,
+) -> Result<CompiledPreview, String> {
+    blocking(move || {
+        let book = Project::open(Path::new(&root))?;
+        let pages = book.studio_pages()?;
+        let meta = book.book_meta();
+        let structure = book.structure_config();
+        let css = book.theme_css();
+        epub::compile_preview(
+            &meta,
+            &css,
+            Some(&structure.block_overrides),
+            &pages,
+            chapter_index,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1052,8 +1147,8 @@ fn merge_block_range(
 }
 
 #[tauri::command]
-fn run_epub_preflight(root: String) -> Result<PreflightReport, String> {
-    Project::open(Path::new(&root))?.run_preflight()
+async fn run_epub_preflight(root: String) -> Result<PreflightReport, String> {
+    blocking(move || Project::open(Path::new(&root))?.run_preflight()).await
 }
 
 #[tauri::command]
@@ -1069,33 +1164,40 @@ fn save_standalone_chapters(
 }
 
 #[tauri::command]
-fn publish_project_package(
+async fn publish_project_package(
     root: String,
     output_dir: Option<String>,
     direction: Direction,
     state: State<'_, AppState>,
 ) -> Result<Output, String> {
-    let book = Project::open(Path::new(&root))?;
-    let base = output_dir
-        .filter(|s| !s.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| state.data_dir.join("exports"));
-    production::publish(&book, &base, direction)
+    let default_base = state.data_dir.join("exports");
+    blocking(move || {
+        let book = Project::open(Path::new(&root))?;
+        let base = output_dir
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or(default_base);
+        production::publish(&book, &base, direction)
+    })
+    .await
 }
 
 #[tauri::command]
-fn export_single_file(
+async fn export_single_file(
     root: String,
     destination: String,
     format: String,
     vertical: bool,
 ) -> Result<(), String> {
-    let book = Project::open(Path::new(&root))?;
-    if format == "markdown" {
-        book.export_markdown(Path::new(&destination))
-    } else {
-        book.export(Path::new(&destination), vertical)
-    }
+    blocking(move || {
+        let book = Project::open(Path::new(&root))?;
+        if format == "markdown" {
+            book.export_markdown(Path::new(&destination))
+        } else {
+            book.export(Path::new(&destination), vertical)
+        }
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1451,75 +1553,110 @@ fn save_paddle_key(token: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn test_ai_provider(provider: ProviderConfig) -> ConnectionCheck {
-    ai::test_connection(&provider)
+async fn test_ai_provider(provider: ProviderConfig) -> Result<ConnectionCheck, String> {
+    blocking(move || Ok(ai::test_connection(&provider))).await
+}
+
+fn run_smart_page_proofread(
+    book: &Project,
+    config: &AiConfig,
+    page: u32,
+    text: &str,
+    reasons: &[String],
+    force_vision: bool,
+) -> Result<(Vec<Suggestion>, bool), String> {
+    let proof_target = config
+        .roles
+        .proofread
+        .as_ref()
+        .or(config.roles.vision.as_ref())
+        .ok_or("请先在「设置 → AI 服务」中为「文本校勘建议」绑定服务商和模型。")?;
+    let proof_provider = config
+        .providers
+        .iter()
+        .find(|p| p.id == proof_target.provider_id)
+        .ok_or("找不到绑定的校勘 AI 服务商配置。")?;
+
+    let vision_pair: Option<(ProviderConfig, String)> = config
+        .roles
+        .vision
+        .as_ref()
+        .and_then(|v| {
+            config
+                .providers
+                .iter()
+                .find(|p| p.id == v.provider_id)
+                .map(|p| (p.clone(), v.model.clone()))
+        })
+        .or_else(|| resolve_vision_ocr_target(config).ok());
+
+    if force_vision && !book.is_standalone() {
+        let (vp, vm) = vision_pair
+            .as_ref()
+            .ok_or("请先在「设置 → AI 服务」中绑定多模态视觉模型（Vision）。")?;
+        let rendered = pdf::render_page(&book.source, page)?;
+        let png = ai::encode_rgba_png(rendered.width, rendered.height, &rendered.rgba, 1200);
+        let outcome = ai::proofread_page_smart(vp, vm, page, text, reasons, Some(&png))?;
+        return Ok((outcome.suggestions, true));
+    }
+
+    // Pass 1: fast text + formatting AI proofreading, letting AI decide if image is needed
+    let mut outcome =
+        ai::proofread_page_smart(proof_provider, &proof_target.model, page, text, reasons, None)?;
+    let static_needs = ai::page_visually_suspect(text, reasons).is_some();
+    let should_escalate = (outcome.needs_vision || static_needs) && !book.is_standalone();
+    let mut used_vision = false;
+
+    if should_escalate
+        && let Some((vp, vm)) = vision_pair
+        && let Ok(rendered) = pdf::render_page(&book.source, page)
+    {
+        let png = ai::encode_rgba_png(rendered.width, rendered.height, &rendered.rgba, 1200);
+        if let Ok(vis) = ai::proofread_page_smart(&vp, &vm, page, text, reasons, Some(&png)) {
+            used_vision = true;
+            for s in vis.suggestions {
+                if !outcome.suggestions.iter().any(|e| e.original == s.original) {
+                    outcome.suggestions.push(s);
+                }
+            }
+        }
+    }
+    Ok((outcome.suggestions, used_vision))
 }
 
 #[tauri::command]
-fn ai_proofread_page(
+async fn ai_proofread_page(
     root: String,
     page: u32,
     reasons: Vec<String>,
     use_vision: bool,
     state: State<'_, AppState>,
 ) -> Result<Vec<Suggestion>, String> {
-    let book = Project::open(Path::new(&root))?;
-    let text = if book.is_standalone() {
-        book.structure_config()
-            .standalone_chapters
-            .get((page as usize).saturating_sub(1))
-            .map(|c| c.markdown.clone())
-            .ok_or("章节不存在。")?
-    } else {
-        book.read_page(page)?.ok_or("本页尚未完成 OCR 识别。")?
-    };
-    let config = ai::load_config(&state.data_dir);
-    let target = if use_vision {
-        config
-            .roles
-            .vision
-            .as_ref()
-            .or(config.roles.proofread.as_ref())
-            .ok_or("请先在「设置 → AI 服务」中为多模态复核或校勘绑定模型。")?
-    } else {
-        config
-            .roles
-            .proofread
-            .as_ref()
-            .ok_or("请先在「设置 → AI 服务」中为校勘任务绑定模型。")?
-    };
-    let provider = config
-        .providers
-        .iter()
-        .find(|p| p.id == target.provider_id)
-        .ok_or("找不到绑定的 AI 服务商配置。")?;
-    let png = if use_vision && !book.is_standalone() {
-        let rendered = pdf::render_page(&book.source, page)?;
-        Some(ai::encode_rgba_png(
-            rendered.width,
-            rendered.height,
-            &rendered.rgba,
-            1200,
-        ))
-    } else {
-        None
-    };
-    let suggestions = ai::proofread_page(
-        provider,
-        &target.model,
-        page,
-        &text,
-        &reasons,
-        png.as_deref(),
-    )?;
-    let mut rev = book.review_state();
-    if suggestions.is_empty() {
-        rev.ai_suggestions.remove(&page);
-    } else {
-        rev.ai_suggestions.insert(page, suggestions.clone());
-    }
-    let _ = book.save_review_state(&rev);
-    Ok(suggestions)
+    let data_dir = state.data_dir.clone();
+    blocking(move || {
+        let book = Project::open(Path::new(&root))?;
+        let text = if book.is_standalone() {
+            book.structure_config()
+                .standalone_chapters
+                .get((page as usize).saturating_sub(1))
+                .map(|c| c.markdown.clone())
+                .ok_or("章节不存在。")?
+        } else {
+            book.read_page(page)?.ok_or("本页尚未完成 OCR 识别。")?
+        };
+        let config = ai::load_config(&data_dir);
+        let (suggestions, _used_vision) =
+            run_smart_page_proofread(&book, &config, page, &text, &reasons, use_vision)?;
+        let mut rev = book.review_state();
+        if suggestions.is_empty() {
+            rev.ai_suggestions.remove(&page);
+        } else {
+            rev.ai_suggestions.insert(page, suggestions.clone());
+        }
+        let _ = book.save_review_state(&rev);
+        Ok(suggestions)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1534,28 +1671,12 @@ fn start_book_ai_proofread(
     let book = Project::open(Path::new(&root))?;
     let canonical = book.root.clone();
     let config = ai::load_config(&state.data_dir);
-    let target = if use_vision {
-        config
-            .roles
-            .vision
-            .as_ref()
-            .or(config.roles.proofread.as_ref())
-            .ok_or("请先在「设置 → AI 服务」中绑定多模态复核或校勘模型。")?
-            .clone()
-    } else {
-        config
-            .roles
-            .proofread
-            .as_ref()
-            .ok_or("请先在「设置 → AI 服务」中为「文本校勘建议」绑定服务商和模型。")?
-            .clone()
-    };
-    let provider = config
-        .providers
-        .iter()
-        .find(|p| p.id == target.provider_id)
-        .cloned()
-        .ok_or("找不到绑定的 AI 服务商配置。")?;
+    let _check_target = config
+        .roles
+        .proofread
+        .as_ref()
+        .or(config.roles.vision.as_ref())
+        .ok_or("请先在「设置 → AI 服务」中为「文本校勘建议」绑定服务商和模型。")?;
 
     let review_state = book.review_state();
     let target_pages: Vec<u32> = match scope.as_str() {
@@ -1595,6 +1716,7 @@ fn start_book_ai_proofread(
     std::thread::spawn(move || {
         let mut done = 0usize;
         let mut total_suggestions = 0usize;
+        let mut vision_pages = 0usize;
         let mut last_error: Option<String> = None;
 
         for page in target_pages {
@@ -1625,7 +1747,7 @@ fn start_book_ai_proofread(
                     total,
                     current_page: page,
                     suggestions_found: total_suggestions,
-                    message: format!("正在 AI 校勘第 {page} 页（{}/{total}）…", done + 1),
+                    message: format!("正在 AI 校勘与排版修复第 {page} 页（{}/{total}）…", done + 1),
                     finished: false,
                     error: None,
                 },
@@ -1637,22 +1759,11 @@ fn start_book_ai_proofread(
                 .find(|f| f.page == page)
                 .map(|f| f.reasons)
                 .unwrap_or_default();
-            let png = if use_vision && !book.is_standalone() {
-                pdf::render_page(&book.source, page).ok().map(|r| {
-                    ai::encode_rgba_png(r.width, r.height, &r.rgba, 1200)
-                })
-            } else {
-                None
-            };
-            match ai::proofread_page(
-                &provider,
-                &target.model,
-                page,
-                &text,
-                &reasons,
-                png.as_deref(),
-            ) {
-                Ok(list) => {
+            match run_smart_page_proofread(&book, &config, page, &text, &reasons, use_vision) {
+                Ok((list, used_vis)) => {
+                    if used_vis {
+                        vision_pages += 1;
+                    }
                     total_suggestions += list.len();
                     let mut st = book.review_state();
                     if list.is_empty() {
@@ -1674,12 +1785,17 @@ fn start_book_ai_proofread(
             st.ai_proofread_pauses.lock().unwrap().remove(&canonical);
         }
         let stopped = pause.load(Ordering::Acquire);
+        let vis_note = if vision_pages > 0 {
+            format!("（其中 {vision_pages} 页由 AI 自动调用原图复核）")
+        } else {
+            String::new()
+        };
         let msg = if last_error.is_some() {
             format!("AI 全文校勘中断（已完成 {done}/{total} 页，已保存 {total_suggestions} 条建议）")
         } else if stopped {
             format!("AI 全文校勘已停止（已完成 {done}/{total} 页，已保存 {total_suggestions} 条建议）")
         } else {
-            format!("AI 全文校勘完成：共检查 {done} 页，生成 {total_suggestions} 条待审阅建议")
+            format!("AI 全文校勘完成：共处理 {done} 页{vis_note}，生成 {total_suggestions} 条待审阅建议")
         };
         let _ = app_clone.emit(
             "ai-proofread-progress",
@@ -1791,29 +1907,33 @@ fn apply_ai_suggestions_batch(
 }
 
 #[tauri::command]
-fn ai_suggest_structure(
+async fn ai_suggest_structure(
     root: String,
     state: State<'_, AppState>,
 ) -> Result<Vec<StructureSuggestion>, String> {
-    let book = Project::open(Path::new(&root))?;
-    let (_, blocks) = summarize_blocks(&book)?;
-    let config = ai::load_config(&state.data_dir);
-    let target = config
-        .roles
-        .structure
-        .as_ref()
-        .or(config.roles.proofread.as_ref())
-        .ok_or("请先在「设置 → AI 服务」中为排版结构分析绑定模型。")?;
-    let provider = config
-        .providers
-        .iter()
-        .find(|p| p.id == target.provider_id)
-        .ok_or("找不到绑定的 AI 服务商配置。")?;
-    let inputs: Vec<(String, String)> = blocks
-        .into_iter()
-        .map(|b| (b.key, format!("({}) {}", b.kind, b.preview)))
-        .collect();
-    ai::suggest_structure(provider, &target.model, &inputs)
+    let data_dir = state.data_dir.clone();
+    blocking(move || {
+        let book = Project::open(Path::new(&root))?;
+        let (_, blocks) = summarize_blocks(&book)?;
+        let config = ai::load_config(&data_dir);
+        let target = config
+            .roles
+            .structure
+            .as_ref()
+            .or(config.roles.proofread.as_ref())
+            .ok_or("请先在「设置 → AI 服务」中为排版结构分析绑定模型。")?;
+        let provider = config
+            .providers
+            .iter()
+            .find(|p| p.id == target.provider_id)
+            .ok_or("找不到绑定的 AI 服务商配置。")?;
+        let inputs: Vec<(String, String)> = blocks
+            .into_iter()
+            .map(|b| (b.key, format!("({}) {}", b.kind, b.preview)))
+            .collect();
+        ai::suggest_structure(provider, &target.model, &inputs)
+    })
+    .await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

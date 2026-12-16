@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderInput, Pause, Play, RefreshCw, RotateCcw } from "lucide-react";
 import { api } from "../lib/api";
+import { Select } from "./ui/Select";
 import type { ChunkStatus, OcrProgressEvent, ProjectDetail } from "../lib/types";
 
 interface Props {
@@ -123,33 +124,28 @@ export function OcrStage({
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1.5 text-xs text-[#264d3e]">
               识别引擎
-              <select
+              <Select
                 disabled={running}
                 value={engineChoice}
-                onChange={(e) =>
-                  setEngineChoice(e.target.value as typeof engineChoice)
-                }
-                className="rounded border border-[#c6d4cb] px-2 py-1 text-xs"
-              >
-                <option value="default">跟随全局设置</option>
-                <option value="paddle_ocr">PaddleOCR-VL-1.8</option>
-                <option value="ai_vision">AI 多模态视觉 OCR</option>
-              </select>
+                onChange={(v) => setEngineChoice(v as typeof engineChoice)}
+                options={[
+                  { value: "default", label: "跟随全局设置" },
+                  { value: "paddle_ocr", label: "PaddleOCR-VL-1.8" },
+                  { value: "ai_vision", label: "AI 多模态视觉 OCR" },
+                ]}
+              />
             </label>
             <label className="flex items-center gap-1.5 text-xs text-[#264d3e]">
               并发上限
-              <select
+              <Select
                 disabled={running}
-                value={limit}
-                onChange={(e) => setLimit(Number(e.target.value))}
-                className="rounded border border-[#c6d4cb] px-2 py-1 text-xs"
-              >
-                {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
+                value={String(limit)}
+                onChange={(v) => setLimit(Number(v))}
+                options={[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({
+                  value: String(n),
+                  label: String(n),
+                }))}
+              />
             </label>
             <button
               disabled={running}

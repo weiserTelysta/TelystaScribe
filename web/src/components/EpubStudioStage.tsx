@@ -32,6 +32,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { Select } from "./ui/Select";
 import type {
   BlockOverride,
   BlockRoleOverride,
@@ -52,6 +53,7 @@ import type {
 
 interface Props {
   project: ProjectDetail;
+  active?: boolean;
   onJumpToProofread: (page: number) => void;
   onNotify: (msg: string, isError?: boolean) => void;
   onProjectUpdated: () => void;
@@ -72,6 +74,7 @@ const ROLE_OPTIONS: { value: BlockRoleOverride; label: string }[] = [
 
 export function EpubStudioStage({
   project,
+  active = true,
   onJumpToProofread,
   onNotify,
   onProjectUpdated,
@@ -132,6 +135,12 @@ export function EpubStudioStage({
     setDirtyKeys({});
     void loadStudio(0);
   }, [project.root]);
+
+  useEffect(() => {
+    if (active && studio) {
+      void loadStudio(chapterIdx);
+    }
+  }, [active]);
 
   useEffect(() => {
     if (!studio) return;
@@ -543,6 +552,9 @@ export function EpubStudioStage({
   const applyStructureSuggestion = async (s: StructureSuggestion, idx: number) => {
     await updateBlockOverride(s.block_key, {
       role: s.role,
+      align: s.align ?? undefined,
+      no_indent: s.no_indent ?? false,
+      page_break_before: s.page_break_before ?? false,
       split_chapter_before: s.split_chapter_before,
     });
     setAiStructSuggestions((prev) => prev.filter((_, i) => i !== idx));
@@ -957,60 +969,54 @@ window.addEventListener("message", function(ev) {
 
                 <label className="block">
                   <span className="text-[11px] text-[#547063]">排版模板</span>
-                  <select
+                  <Select
                     value={studio.meta.profile}
-                    onChange={(e) =>
-                      void saveMeta({
-                        ...studio.meta,
-                        profile: e.target.value as BookProfile,
-                      })
+                    onChange={(v) =>
+                      void saveMeta({ ...studio.meta, profile: v as BookProfile })
                     }
-                    className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 text-xs"
-                  >
-                    <option value="historical">历史文献</option>
-                    <option value="classical_poetry">古籍诗集</option>
-                    <option value="modern_prose">现代通识</option>
-                  </select>
+                    className="mt-0.5 w-full"
+                    options={[
+                      { value: "historical", label: "历史文献" },
+                      { value: "classical_poetry", label: "古籍诗集" },
+                      { value: "modern_prose", label: "现代通识" },
+                    ]}
+                  />
                 </label>
 
                 <label className="block">
                   <span className="text-[11px] text-[#547063]">发布排向</span>
-                  <select
+                  <Select
                     value={studio.meta.writing_mode}
-                    onChange={(e) =>
-                      void saveMeta({
-                        ...studio.meta,
-                        writing_mode: e.target.value as Direction,
-                      })
+                    onChange={(v) =>
+                      void saveMeta({ ...studio.meta, writing_mode: v as Direction })
                     }
-                    className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 text-xs"
-                  >
-                    <option value="Horizontal">横排</option>
-                    <option value="Vertical">竖排</option>
-                    <option value="Both">横排 + 竖排</option>
-                  </select>
+                    className="mt-0.5 w-full"
+                    options={[
+                      { value: "Horizontal", label: "横排" },
+                      { value: "Vertical", label: "竖排" },
+                      { value: "Both", label: "横排 + 竖排" },
+                    ]}
+                  />
                 </label>
 
                 <label className="block">
                   <span className="text-[11px] text-[#547063]">字体族</span>
-                  <select
+                  <Select
                     value={studio.meta.typography.font_preset}
-                    onChange={(e) =>
+                    onChange={(v) =>
                       void saveMeta({
                         ...studio.meta,
-                        typography: {
-                          ...studio.meta.typography,
-                          font_preset: e.target.value,
-                        },
+                        typography: { ...studio.meta.typography, font_preset: v },
                       })
                     }
-                    className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 text-xs"
-                  >
-                    <option value="songti">宋体 / 明体</option>
-                    <option value="kaiti">楷体</option>
-                    <option value="fangsong">仿宋</option>
-                    <option value="heiti">黑体</option>
-                  </select>
+                    className="mt-0.5 w-full"
+                    options={[
+                      { value: "songti", label: "宋体 / 明体" },
+                      { value: "kaiti", label: "楷体" },
+                      { value: "fangsong", label: "仿宋" },
+                      { value: "heiti", label: "黑体" },
+                    ]}
+                  />
                 </label>
 
                 <label className="block">
@@ -1143,22 +1149,16 @@ window.addEventListener("message", function(ev) {
                 </span>
 
                 {/* Block Type */}
-                <select
+                <Select
                   value={selOverride?.role ?? "auto"}
-                  onChange={(e) =>
-                    updateBlockOverride(selectedBlock.key, {
-                      role: e.target.value as BlockRoleOverride,
+                  onChange={(v) =>
+                    void updateBlockOverride(selectedBlock.key, {
+                      role: v as BlockRoleOverride,
                     })
                   }
-                  className="rounded border border-[#c6d4cb] bg-white px-1.5 py-0.5 text-xs"
                   title="段落语义角色"
-                >
-                  {ROLE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  options={ROLE_OPTIONS}
+                />
 
                 {/* Alignment */}
                 <div className="inline-flex rounded border border-[#c6d4cb] bg-white p-0.5">
@@ -1506,17 +1506,15 @@ window.addEventListener("message", function(ev) {
               >
                 下章
               </button>
-              <select
+              <Select
                 value={readerTheme}
-                onChange={(e) =>
-                  setReaderTheme(e.target.value as "paper" | "sepia" | "dark")
-                }
-                className="rounded border border-[#c6d4cb] bg-white px-1 py-0.5"
-              >
-                <option value="paper">纸白</option>
-                <option value="sepia">护眼</option>
-                <option value="dark">深色</option>
-              </select>
+                onChange={(v) => setReaderTheme(v as "paper" | "sepia" | "dark")}
+                options={[
+                  { value: "paper", label: "纸白" },
+                  { value: "sepia", label: "护眼" },
+                  { value: "dark", label: "深色" },
+                ]}
+              />
               <button
                 onClick={() => setReaderFontScale((s) => Math.max(80, s - 10))}
                 className="rounded border border-[#c6d4cb] bg-white px-1.5 py-0.5"

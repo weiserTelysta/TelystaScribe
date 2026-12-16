@@ -152,7 +152,11 @@ export default function App() {
             }}
             className="flex items-center gap-2 text-lg font-bold tracking-tight text-[#173c30] hover:text-[#1f5d4b]"
           >
-            <BookOpen className="h-5 w-5 text-[#1f5d4b]" />
+            <img
+              src="/app-icon.png"
+              alt="TelystaScribe"
+              className="h-7 w-7 rounded-md shadow-2xs"
+            />
             TelystaScribe
           </button>
 
@@ -258,8 +262,8 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content Area */}
-      <main className="flex-1 overflow-hidden">
+      {/* Main Content Area — Keep stages mounted via CSS hidden so tab switching is 0ms instant! */}
+      <main className="relative flex-1 overflow-hidden">
         {!project ? (
           <LibraryView
             projects={library}
@@ -273,37 +277,46 @@ export default function App() {
             onOpenQueue={() => setQueueOpen(true)}
             onNotify={notify}
           />
-        ) : stage === "ocr" ? (
-          <OcrStage
-            project={project}
-            ocrProgress={activeOcr}
-            onRefreshProject={refreshCurrentProject}
-            onGoProofread={(page) => {
-              setJumpPage(page);
-              setStage("proofread");
-            }}
-            onNotify={notify}
-          />
-        ) : stage === "proofread" ? (
-          <ProofreadStage
-            project={project}
-            initialPage={jumpPage}
-            bookAiProgress={aiBookEvents[project.root] ?? null}
-            onReviewStateChange={(review_state) =>
-              setProject((p) => (p ? { ...p, review_state } : p))
-            }
-            onNotify={notify}
-          />
         ) : (
-          <EpubStudioStage
-            project={project}
-            onJumpToProofread={(page) => {
-              setJumpPage(page);
-              setStage("proofread");
-            }}
-            onNotify={notify}
-            onProjectUpdated={refreshCurrentProject}
-          />
+          <div key={project.root} className="relative h-full w-full">
+            {project.source_kind !== "standalone" && (
+              <div className={stage === "ocr" ? "h-full w-full" : "hidden"}>
+                <OcrStage
+                  project={project}
+                  ocrProgress={activeOcr}
+                  onRefreshProject={refreshCurrentProject}
+                  onGoProofread={(page) => {
+                    setJumpPage(page);
+                    setStage("proofread");
+                  }}
+                  onNotify={notify}
+                />
+              </div>
+            )}
+            <div className={stage === "proofread" ? "h-full w-full" : "hidden"}>
+              <ProofreadStage
+                project={project}
+                initialPage={jumpPage}
+                bookAiProgress={aiBookEvents[project.root] ?? null}
+                onReviewStateChange={(review_state) =>
+                  setProject((p) => (p ? { ...p, review_state } : p))
+                }
+                onNotify={notify}
+              />
+            </div>
+            <div className={stage === "studio" ? "h-full w-full" : "hidden"}>
+              <EpubStudioStage
+                project={project}
+                active={stage === "studio"}
+                onJumpToProofread={(page) => {
+                  setJumpPage(page);
+                  setStage("proofread");
+                }}
+                onNotify={notify}
+                onProjectUpdated={refreshCurrentProject}
+              />
+            </div>
+          </div>
         )}
       </main>
 

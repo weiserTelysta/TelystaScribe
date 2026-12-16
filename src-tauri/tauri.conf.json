@@ -29,6 +29,8 @@
     "targets": "all",
     "createUpdaterArtifacts": true,
     "icon": [
+      "icons/icon.icns",
+      "icons/icon.ico",
       "icons/icon.png"
     ]
   },
@@ -36,7 +38,7 @@
     "updater": {
       "pubkey": "",
       "endpoints": [
-        "https://github.com/OWNER/TelystaScribe/releases/latest/download/latest.json"
+        "https://github.com/weiserTelysta/TelystaScribe/releases/latest/download/latest.json"
       ]
     }
   }

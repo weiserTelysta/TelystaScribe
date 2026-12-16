@@ -636,6 +636,13 @@ fn section_body_opts(
             Kind::Structure | Kind::Text => {
                 if let Some(caption) = centered_caption(text) {
                     format!("<p class=\"caption\">{}</p>", xml(caption))
+                } else if let Some(cleaned_latex) = clean_ocr_pseudo_latex(text) {
+                    let lines_html = cleaned_latex
+                        .lines()
+                        .map(xml)
+                        .collect::<Vec<_>>()
+                        .join("<br />");
+                    format!("<p>{lines_html}</p>")
                 } else {
                     ocr_table_html(text).unwrap_or_else(|| markdown_html(page, text, assets))
                 }
@@ -731,6 +738,104 @@ fn centered_caption(block: &str) -> Option<&str> {
     let caption = block.strip_prefix("<div style=\"text-align: center;\">")?;
     let text = caption.strip_suffix("</div>")?;
     (!text.contains('<')).then_some(text)
+}
+
+/// Cleans PaddleOCR pseudo-LaTeX blocks (e.g. `$$ \mathrm{Patris+et~Filii} $$` or
+/// `$$ \begin{array}{l} \text{ COLEHON } \end{array} $$`) that OCR mistakenly wrapped as math.
+pub fn clean_ocr_pseudo_latex(block: &str) -> Option<String> {
+    let trimmed = block.trim();
+    if !(trimmed.starts_with("$$") && trimmed.ends_with("$$") && trimmed.len() > 4) {
+        return None;
+    }
+    let inner = trimmed[2..trimmed.len() - 2].trim();
+    let looks_like_text_wrapper = inner.contains("\\mathrm")
+        || inner.contains("\\text")
+        || inner.contains("\\mathbf")
+        || inner.contains("\\textit")
+        || inner.contains("\\begin{array}")
+        || inner.contains("\\begin {array}");
+    let looks_like_real_math = inner.contains("\\frac")
+        || inner.contains("\\sum")
+        || inner.contains("\\int")
+        || inner.contains("\\sqrt")
+        || inner.contains("\\lim");
+    if !looks_like_text_wrapper || looks_like_real_math {
+        return None;
+    }
+
+    let mut s = inner.to_owned();
+    // Remove \begin{array}{...} / \begin {array} {l} and \end{array}
+    for pat in ["\\begin{array}", "\\begin {array}"] {
+        while let Some(pos) = s.find(pat) {
+            let after = &s[pos + pat.len()..];
+            let trimmed_after = after.trim_start();
+            let drop_col = if trimmed_after.starts_with('{') {
+                trimmed_after
+                    .find('}')
+                    .map(|end| (after.len() - trimmed_after.len()) + end + 1)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            s.replace_range(pos..pos + pat.len() + drop_col, "");
+        }
+    }
+    s = s
+        .replace("\\end{array}", "")
+        .replace("\\end {array}", "")
+        .replace("\\\\", "\n")
+        .replace('~', " ");
+
+    // Unwrap \mathrm{...}, \text{...}, \text { ... }, \mathbf{...}, \textit{...}
+    for cmd in ["\\mathrm", "\\text", "\\mathbf", "\\textit", "\\operatorname"] {
+        loop {
+            let Some(pos) = s.find(cmd) else { break };
+            let rest = &s[pos + cmd.len()..];
+            let ws_len = rest.len() - rest.trim_start().len();
+            let after_ws = &rest[ws_len..];
+            if !after_ws.starts_with('{') {
+                s.replace_range(pos..pos + cmd.len(), "");
+                continue;
+            }
+            let mut depth = 0usize;
+            let mut close_rel = None;
+            for (i, ch) in after_ws.char_indices() {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            close_rel = Some(i);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(close) = close_rel {
+                let inside = after_ws[1..close].trim().to_owned();
+                s.replace_range(pos..pos + cmd.len() + ws_len + close + 1, &inside);
+            } else {
+                s.replace_range(pos..pos + cmd.len(), "");
+            }
+        }
+    }
+
+    let cleaned_lines: Vec<String> = s
+        .lines()
+        .map(|line| {
+            line.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .replace(" + ", " + ")
+        })
+        .filter(|l| !l.is_empty())
+        .collect();
+    if cleaned_lines.is_empty() {
+        None
+    } else {
+        Some(cleaned_lines.join("\n"))
+    }
 }
 
 /// Normalizes loose HTML table tags (unquoted attributes, `<br>`, etc.) so strict XML parsing succeeds.
@@ -1395,5 +1500,18 @@ mod tests {
         assert!(
             ocr_table_html("<table><tr><td><script>hello</script></td></tr></table>").is_none()
         );
+    }
+
+    #[test]
+    fn unwraps_paddleocr_pseudo_latex_text_blocks_cleanly() {
+        let p1 = sample(
+            1,
+            "$$ \\mathrm{Patris+et~Filii+et~Spiritus~Sancti+Amen} $$\n\n$$ \\begin {array} {l} \\text { COLEHON } + \\text { PARON } \\end{array} $$",
+        );
+        let body = render(&[p1]);
+        assert!(body.contains("Patris+et Filii+et Spiritus Sancti+Amen"), "{body}");
+        assert!(body.contains("COLEHON + PARON"), "{body}");
+        assert!(!body.contains("\\mathrm"), "{body}");
+        assert!(!body.contains("\\begin"), "{body}");
     }
 }

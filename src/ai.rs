@@ -130,8 +130,23 @@ pub struct StructureSuggestion {
     pub block_key: String,
     pub role: BlockRoleOverride,
     #[serde(default)]
+    pub align: Option<crate::reading::TextAlign>,
+    #[serde(default)]
+    pub no_indent: bool,
+    #[serde(default)]
+    pub page_break_before: bool,
+    #[serde(default)]
     pub split_chapter_before: bool,
     pub reason: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ProofreadOutcome {
+    pub suggestions: Vec<Suggestion>,
+    #[serde(default)]
+    pub needs_vision: bool,
+    #[serde(default)]
+    pub vision_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -725,6 +740,63 @@ pub fn ocr_page_with_vision(
     Ok(trimmed.to_owned())
 }
 
+pub fn page_visually_suspect(text: &str, reasons: &[String]) -> Option<String> {
+    if text.trim().is_empty() {
+        return Some("识别稿为空".into());
+    }
+    if text.contains('\u{FFFD}') {
+        return Some("包含无法解码字符".into());
+    }
+    if text.contains("\\begin{array}") || text.contains("\\begin {array}") {
+        return Some("存在复杂伪 LaTeX 数组块，建议对照原图".into());
+    }
+    if reasons.iter().any(|r| {
+        r.contains("黑带") || r.contains("缺损") || r.contains("为空") || r.contains("插图")
+    }) {
+        return Some("静态质检标记了扫描缺损或版面异常".into());
+    }
+    None
+}
+
+pub fn proofread_page_smart(
+    provider: &ProviderConfig,
+    model: &str,
+    page: u32,
+    text: &str,
+    reasons: &[String],
+    image_png: Option<&[u8]>,
+) -> Result<ProofreadOutcome, String> {
+    let system = "你是严谨的历史文献 OCR 校勘与排版修复助手。原则：\
+1. 绝不改写文风，绝不擅自转换繁简体，绝不凭空增删史料内容；\
+2. 同时处理两类问题：\
+   (a) 校勘纠错：确有把握的 OCR 误识字、专有名词误字、标点错误、注号误识；\
+   (b) 排版修复：清理 PaddleOCR 误输出为 LaTeX 公式的普通文字（如 $$ \\mathrm{...} $$、$$ \\begin{array}...\\end{array} $$、\\text{...} 还原为干净正文）、修复段内错乱断行与明显格式错误；\
+3. 判断本页是否需要对照扫描原图复核：仅当文本存在严重乱码、缺字、语义断裂或疑难符号仅凭文字无法确定时，设 needs_vision 为 true 并给出 vision_reason；\
+4. 只输出单个 JSON 对象：{\"needs_vision\":false,\"vision_reason\":null,\"suggestions\":[{\"original\":\"原文中唯一出现的精确片段\",\"replacement\":\"建议替换为\",\"reason\":\"简明理由\"}]}。";
+    let hints = if reasons.is_empty() {
+        "全面检查错字、标点与 OCR 排版/伪公式问题".to_owned()
+    } else {
+        reasons.join("；")
+    };
+    let user = format!(
+        "原第 {page} 页（提示：{hints}）。\n\n请只返回 JSON 对象：\n\n{text}"
+    );
+    let raw = chat_complete(provider, model, system, &user, image_png)?;
+    let json_str = extract_json_block(&raw).ok_or("AI 返回结果不是有效的 JSON 格式。")?;
+    if let Ok(mut outcome) = serde_json::from_str::<ProofreadOutcome>(json_str) {
+        outcome.suggestions = filter_grounded_suggestions(text, outcome.suggestions);
+        return Ok(outcome);
+    }
+    // Fallback if model returned a bare array of suggestions
+    let parsed: Vec<Suggestion> =
+        serde_json::from_str(json_str).map_err(|_| "AI 返回的校勘建议字段不完整。")?;
+    Ok(ProofreadOutcome {
+        suggestions: filter_grounded_suggestions(text, parsed),
+        needs_vision: false,
+        vision_reason: None,
+    })
+}
+
 pub fn proofread_page(
     provider: &ProviderConfig,
     model: &str,
@@ -733,24 +805,7 @@ pub fn proofread_page(
     reasons: &[String],
     image_png: Option<&[u8]>,
 ) -> Result<Vec<Suggestion>, String> {
-    let system = "你是严谨的历史文献 OCR 校勘助手。原则：\
-1. 绝不改写文风，绝不擅自转换繁简体，绝不凭空增删史料内容；\
-2. 仅针对确有把握的 OCR 误识字、标点错误、专有名词误字、注号误识提出修改建议；\
-3. 只输出 JSON 数组，每项格式为 {\"original\":\"原文中唯一出现的精确片段\",\"replacement\":\"建议替换为\",\"reason\":\"简明理由\"}；\
-4. 若无确切错误，返回空数组 []。";
-    let hints = if reasons.is_empty() {
-        "用户主动请求校勘本页".to_owned()
-    } else {
-        reasons.join("；")
-    };
-    let user = format!(
-        "原第 {page} 页（检查提示：{hints}）。\n\n请只返回 JSON 数组：\n\n{text}"
-    );
-    let raw = chat_complete(provider, model, system, &user, image_png)?;
-    let json_str = extract_json_block(&raw).ok_or("AI 返回结果不是有效的 JSON 格式。")?;
-    let parsed: Vec<Suggestion> =
-        serde_json::from_str(json_str).map_err(|_| "AI 返回的校勘建议字段不完整。")?;
-    Ok(filter_grounded_suggestions(text, parsed))
+    Ok(proofread_page_smart(provider, model, page, text, reasons, image_png)?.suggestions)
 }
 
 pub fn suggest_structure(
@@ -758,10 +813,12 @@ pub fn suggest_structure(
     model: &str,
     blocks: &[(String, String)],
 ) -> Result<Vec<StructureSuggestion>, String> {
-    let system = "你是历史文献 EPUB 排版结构分析助手。根据输入的文本块列表，识别需要调整的块级语义角色或分章位置。\
+    let system = "你是专业 EPUB 3 历史文献排版设计师。根据输入的段落块列表，识别需要调整的标题层级、块级语义角色、对齐方式、缩进或分页。\
 role 允许值：heading1, heading2, heading3, paragraph, quote, verse, note, caption, ignore。\
-仅输出需要修改的项（默认正确为正文的不必输出），只返回 JSON 数组，每项格式：\
-{\"block_key\":\"原样返回 key\",\"role\":\"上述允许值之一\",\"split_chapter_before\":false,\"reason\":\"简明理由\"}。";
+align 允许值：null, \"left\", \"center\", \"right\"（扉页/书名/居中咒语或铭文用 center）。\
+no_indent：扉页/引文/署名/外文行可设为 true；page_break_before：扉页后或大章前可设为 true；split_chapter_before：应在块前拆新章时设为 true。\
+仅输出确实需要调整的块，只返回 JSON 数组：\
+[{\"block_key\":\"原样key\",\"role\":\"...\",\"align\":null,\"no_indent\":false,\"page_break_before\":false,\"split_chapter_before\":false,\"reason\":\"简明理由\"}]。";
     let mut listing = String::new();
     for (key, preview) in blocks.iter().take(120) {
         listing.push_str(&format!("[{key}] {preview}\n"));

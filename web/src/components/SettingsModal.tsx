@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { Select } from "./ui/Select";
 import type {
   AiConfig,
   AiConfigSnapshot,
@@ -367,10 +368,10 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                 <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
                   <label className="block">
                     <span className="text-[11px] text-[#547063]">视觉 OCR 服务商</span>
-                    <select
+                    <Select
                       value={snapshot.ocr.vision_provider_id ?? ""}
-                      onChange={(e) => {
-                        const pid = e.target.value || null;
+                      onChange={(pidVal) => {
+                        const pid = pidVal || null;
                         const prov = snapshot.providers.find(
                           (p) => p.config.id === pid
                         )?.config;
@@ -379,15 +380,15 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                           vision_model: prov?.default_model ?? snapshot.ocr.vision_model,
                         });
                       }}
-                      className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1"
-                    >
-                      <option value="">（复用下方「破损疑页看图复核」绑定）</option>
-                      {snapshot.providers.map((p) => (
-                        <option key={p.config.id} value={p.config.id}>
-                          {p.config.name}
-                        </option>
-                      ))}
-                    </select>
+                      className="mt-0.5 w-full"
+                      options={[
+                        { value: "", label: "（复用下方「破损疑页看图复核」绑定）" },
+                        ...snapshot.providers.map((p) => ({
+                          value: p.config.id,
+                          label: p.config.name,
+                        })),
+                      ]}
+                    />
                   </label>
                   <label className="block">
                     <span className="text-[11px] text-[#547063]">视觉 OCR 模型名</span>
@@ -412,17 +413,11 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                 2. 多平台 AI 服务商（内置主流厂商预设 + 本地 Ollama / LM Studio）
               </span>
               <div className="flex items-center gap-2">
-                <select
+                <Select
                   value={selectedPresetId}
-                  onChange={(e) => setSelectedPresetId(e.target.value)}
-                  className="rounded border border-[#c6d4cb] px-2 py-1"
-                >
-                  {presets.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setSelectedPresetId}
+                  options={presets.map((p) => ({ value: p.id, label: p.name }))}
+                />
                 <button
                   onClick={addProviderFromPreset}
                   className="inline-flex items-center gap-1 rounded bg-[#1f5d4b] px-3 py-1 font-medium text-white hover:bg-[#184b3c]"
@@ -632,18 +627,18 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                     className="space-y-1.5 rounded border border-[#dce6df] bg-[#fafbf9] p-2.5"
                   >
                     <div className="font-medium text-[#173c30]">{label}</div>
-                    <select
+                    <Select
                       value={current?.provider_id ?? ""}
-                      onChange={(e) => updateRole(role, e.target.value)}
-                      className="w-full rounded border border-[#c6d4cb] bg-white px-2 py-1"
-                    >
-                      <option value="">未绑定</option>
-                      {snapshot.providers.map((p) => (
-                        <option key={p.config.id} value={p.config.id}>
-                          {p.config.name}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(v) => void updateRole(role, v)}
+                      className="w-full"
+                      options={[
+                        { value: "", label: "未绑定" },
+                        ...snapshot.providers.map((p) => ({
+                          value: p.config.id,
+                          label: p.config.name,
+                        })),
+                      ]}
+                    />
                     {current && (
                       <input
                         value={current.model}

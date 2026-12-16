@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { Select } from "./ui/Select";
 import type { Direction, ProjectDetail, QueueSnapshot } from "../lib/types";
 
 interface Props {
@@ -119,31 +120,26 @@ export function QueueDrawer({
             <div className="space-y-3 border-b border-[#d5dfd8] bg-white px-5 py-3.5 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[#264d3e]">新任务排向</span>
-                <select
+                <Select
                   value={newDirection}
-                  onChange={(e) => setNewDirection(e.target.value as Direction)}
-                  className="rounded border border-[#c6d4cb] px-2 py-1 text-xs"
-                >
-                  <option value="Horizontal">横排 EPUB</option>
-                  <option value="Vertical">竖排 EPUB</option>
-                  <option value="Both">横排 + 竖排</option>
-                </select>
+                  onChange={(v) => setNewDirection(v as Direction)}
+                  options={[
+                    { value: "Horizontal", label: "横排 EPUB" },
+                    { value: "Vertical", label: "竖排 EPUB" },
+                    { value: "Both", label: "横排 + 竖排" },
+                  ]}
+                />
                 <span className="ml-2 text-[#264d3e]">并发上限</span>
-                <select
-                  value={queue.limit}
-                  onChange={(e) =>
-                    api
-                      .queueConfigure(null, Number(e.target.value))
-                      .then(onRefreshQueue)
+                <Select
+                  value={String(queue.limit)}
+                  onChange={(v) =>
+                    void api.queueConfigure(null, Number(v)).then(onRefreshQueue)
                   }
-                  className="rounded border border-[#c6d4cb] px-2 py-1 text-xs"
-                >
-                  {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
-                  ))}
-                </select>
+                  options={[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({
+                    value: String(n),
+                    label: String(n),
+                  }))}
+                />
                 <div className="flex-1" />
                 <button
                   onClick={pickBooks}

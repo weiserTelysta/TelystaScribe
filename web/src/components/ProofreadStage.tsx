@@ -20,6 +20,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { Select } from "./ui/Select";
 import type {
   AiProofreadProgressEvent,
   Boundary,
@@ -93,12 +94,17 @@ export function ProofreadStage({
   const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
   const [caseSensitive, setCaseSensitive] = useState(true);
 
-  // Whole-book AI Proofread panel
+  // Whole-book AI Proofread panel (AI automatically decides when to invoke vision!)
   const [showBookAiPanel, setShowBookAiPanel] = useState(false);
   const [bookAiScope, setBookAiScope] = useState<"all" | "suspect" | "range">("all");
   const [bookAiRange, setBookAiRange] = useState("");
-  const [bookAiVision, setBookAiVision] = useState(false);
+  const [bookAiStarting, setBookAiStarting] = useState(false);
+  const [bookAiFeedback, setBookAiFeedback] = useState<{ ok: boolean; text: string } | null>(
+    null
+  );
   const [suggestionScopeTab, setSuggestionScopeTab] = useState<"page" | "book">("page");
+
+  const scanCacheRef = useRef<Map<string, string>>(new Map());
 
   const [reviewState, setReviewState] = useState<ReviewState>(project.review_state);
   const [scanning, setScanning] = useState(false);
@@ -188,17 +194,44 @@ export function ProofreadStage({
       });
 
     if (project.source_kind !== "standalone") {
-      api
-        .renderPdfPagePng(project.root, currentPage)
-        .then((url) => {
-          if (active) setPreviewUrl(url);
-        })
-        .catch((e) => {
-          const msg = String(e);
-          if (active && !msg.includes("SUPERSEDED")) {
-            setPreviewError(msg);
-          }
-        });
+      const cacheKey = `${project.root}:${currentPage}`;
+      const cached = scanCacheRef.current.get(cacheKey);
+      if (cached) {
+        setPreviewUrl(cached);
+      } else {
+        api
+          .renderPdfPagePng(project.root, currentPage)
+          .then((url) => {
+            scanCacheRef.current.set(cacheKey, url);
+            if (scanCacheRef.current.size > 20) {
+              const firstKey = scanCacheRef.current.keys().next().value;
+              if (firstKey) scanCacheRef.current.delete(firstKey);
+            }
+            if (active) setPreviewUrl(url);
+          })
+          .catch((e) => {
+            const msg = String(e);
+            if (active && !msg.includes("SUPERSEDED")) {
+              setPreviewError(msg);
+            }
+          });
+      }
+      // Quietly prefetch next page into cache so flipping forward feels instant
+      const nextNum = pages[pageIdx + 1];
+      if (nextNum !== undefined) {
+        const nextKey = `${project.root}:${nextNum}`;
+        if (!scanCacheRef.current.has(nextKey)) {
+          window.setTimeout(() => {
+            if (!active || scanCacheRef.current.has(nextKey)) return;
+            api
+              .renderPdfPagePng(project.root, nextNum)
+              .then((url) => {
+                scanCacheRef.current.set(nextKey, url);
+              })
+              .catch(() => {});
+          }, 450);
+        }
+      }
     }
 
     return () => {
@@ -377,18 +410,26 @@ export function ProofreadStage({
   };
 
   const startWholeBookAi = async () => {
+    setBookAiStarting(true);
+    setBookAiFeedback({ ok: true, text: "正在初始化 AI 全文校勘与排版修复任务…" });
     try {
       await flushSave();
       const count = await api.startBookAiProofread(
         project.root,
         bookAiScope,
         bookAiScope === "range" ? bookAiRange : null,
-        bookAiVision
+        false
       );
       setSuggestionScopeTab("book");
-      onNotify(`已启动 AI 全文校勘（共 ${count} 页），每页结果实时保存至审阅清单。`);
+      const msg = `已启动 AI 全文校勘与排版修复（共 ${count} 页，AI 将自动判断疑难页是否看图复核）。`;
+      setBookAiFeedback({ ok: true, text: msg });
+      onNotify(msg);
     } catch (e) {
-      onNotify(String(e), true);
+      const err = String(e);
+      setBookAiFeedback({ ok: false, text: err });
+      onNotify(err, true);
+    } finally {
+      setBookAiStarting(false);
     }
   };
 
@@ -525,11 +566,39 @@ export function ProofreadStage({
   }, [pageIdx, navigateToIndex, flushSave, payload]);
 
   const runHygiene = (
-    mode: "cjk_spaces" | "fullwidth_punct" | "unwrap_lines" | "curly_quotes" | "corner_quotes"
+    mode:
+      | "cjk_spaces"
+      | "fullwidth_punct"
+      | "unwrap_lines"
+      | "curly_quotes"
+      | "corner_quotes"
+      | "pseudo_latex"
   ) => {
     setHygieneUndo(draftText);
     let next = draftText;
-    if (mode === "cjk_spaces") {
+    if (mode === "pseudo_latex") {
+      next = next
+        .replace(/\$\$\s*([\s\S]*?)\s*\$\$/g, (full, inner: string) => {
+          if (
+            !(
+              inner.includes("\\mathrm") ||
+              inner.includes("\\text") ||
+              inner.includes("\\begin{array}") ||
+              inner.includes("\\begin {array}")
+            )
+          ) {
+            return full;
+          }
+          return inner
+            .replace(/\\begin\s*\{array\}\s*\{[^}]*\}/g, "")
+            .replace(/\\end\s*\{array\}/g, "")
+            .replace(/\\(?:mathrm|text|mathbf|textit)\s*\{([^}]*)\}/g, "$1")
+            .replace(/~/g, " ")
+            .replace(/\\\\/g, "\n")
+            .replace(/[ \t]+/g, " ")
+            .trim();
+        });
+    } else if (mode === "cjk_spaces") {
       // Remove stray spaces between CJK characters (common OCR artifact)
       next = next.replace(/([\u3400-\u9fff])[ \t]+([\u3400-\u9fff])/g, "$1$2");
       next = next.replace(/([\u3400-\u9fff])[ \t]+([\u3400-\u9fff])/g, "$1$2");
@@ -682,17 +751,19 @@ figure img, img { max-width: 100%; height: auto; border-radius: 4px; }
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
 
-          <select
+          <Select
             value={filterMode}
-            onChange={(e) => setFilterMode(e.target.value as typeof filterMode)}
-            className="ml-1.5 rounded border border-[#c6d4cb] bg-white px-2 py-0.5 text-xs"
-          >
-            <option value="all">全部页 ({pages.length})</option>
-            <option value="suspect">仅疑页 ({reviewState.findings.length})</option>
-            <option value="unreviewed">
-              未校对 ({pages.length - reviewState.reviewed_pages.length})
-            </option>
-          </select>
+            onChange={(v) => setFilterMode(v as typeof filterMode)}
+            className="ml-1.5"
+            options={[
+              { value: "all", label: `全部页 (${pages.length})` },
+              { value: "suspect", label: `仅疑页 (${reviewState.findings.length})` },
+              {
+                value: "unreviewed",
+                label: `未校对 (${pages.length - reviewState.reviewed_pages.length})`,
+              },
+            ]}
+          />
 
           <button
             onClick={toggleReviewed}
@@ -778,62 +849,88 @@ figure img, img { max-width: 100%; height: auto; border-radius: 4px; }
         </div>
       </div>
 
-      {/* Whole-book AI Proofreading Control Bar */}
+      {/* Whole-book AI Proofreading & Formatting Control Bar */}
       {showBookAiPanel && (
-        <div className="border-b border-[#c5d7cc] bg-[#ecf5f0] px-4 py-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="font-semibold text-[#173c30]">AI 全文批量校勘（审阅式，绝不静默改原文）</span>
-            <select
-              disabled={bookAiRunning}
+        <div className="space-y-2 border-b border-[#c5d7cc] bg-[#ecf5f0] px-4 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="font-semibold text-[#173c30]">
+              AI 全文校勘与排版修复
+            </span>
+            <Select
+              disabled={bookAiRunning || bookAiStarting}
               value={bookAiScope}
-              onChange={(e) => setBookAiScope(e.target.value as typeof bookAiScope)}
-              className="rounded border border-[#bfd0c5] bg-white px-2 py-1"
-            >
-              <option value="all">全部已识别页 ({pages.length} 页)</option>
-              <option value="suspect">仅静态质检疑页 ({reviewState.findings.length} 页)</option>
-              <option value="range">自定义页码范围</option>
-            </select>
+              onChange={(v) => setBookAiScope(v as typeof bookAiScope)}
+              options={[
+                { value: "all", label: `全部已识别页 (${pages.length} 页)` },
+                { value: "suspect", label: `仅静态质检疑页 (${reviewState.findings.length} 页)` },
+                { value: "range", label: "自定义页码范围" },
+              ]}
+            />
             {bookAiScope === "range" && (
               <input
-                disabled={bookAiRunning}
+                disabled={bookAiRunning || bookAiStarting}
                 value={bookAiRange}
                 onChange={(e) => setBookAiRange(e.target.value)}
                 placeholder="如 1-20, 35"
-                className="w-36 rounded border border-[#bfd0c5] bg-white px-2 py-1"
+                className="w-36 rounded-md border border-[#bfd0c5] bg-white px-2 py-1"
               />
             )}
-            {project.source_kind !== "standalone" && (
-              <label className="flex items-center gap-1 text-[#264d3e]">
-                <input
-                  type="checkbox"
-                  disabled={bookAiRunning}
-                  checked={bookAiVision}
-                  onChange={(e) => setBookAiVision(e.target.checked)}
-                />
-                附带扫描原图（多模态复核，较慢）
-              </label>
-            )}
+            <span className="rounded-full bg-white/80 px-2.5 py-0.5 text-[11px] text-[#264d3e]">
+              智能按需看图：AI 自动判读疑难页并调用多模态复核
+            </span>
             {bookAiRunning ? (
               <button
                 onClick={stopWholeBookAi}
-                className="inline-flex items-center gap-1 rounded bg-[#9e4029] px-3 py-1 font-medium text-white hover:bg-[#823320]"
+                className="inline-flex items-center gap-1 rounded-md bg-[#9e4029] px-3 py-1 font-medium text-white hover:bg-[#823320]"
               >
                 <Pause className="h-3.5 w-3.5" />
                 停止校勘
               </button>
             ) : (
               <button
-                onClick={startWholeBookAi}
-                className="inline-flex items-center gap-1 rounded bg-[#1f5d4b] px-3 py-1 font-medium text-white hover:bg-[#184b3c]"
+                disabled={bookAiStarting}
+                onClick={() => void startWholeBookAi()}
+                className="inline-flex items-center gap-1 rounded-md bg-[#1f5d4b] px-3 py-1 font-medium text-white hover:bg-[#184b3c] disabled:opacity-50"
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                开始全文校勘
+                <Sparkles className={`h-3.5 w-3.5 ${bookAiStarting ? "animate-spin" : ""}`} />
+                {bookAiStarting ? "正在启动…" : "开始全文校勘"}
               </button>
             )}
-            {bookAiProgress && (
-              <span className="text-[#456056]">{bookAiProgress.message}</span>
-            )}
           </div>
+
+          {bookAiRunning && bookAiProgress && (
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] text-[#264d3e]">
+                <span>{bookAiProgress.message}</span>
+                <span>
+                  {bookAiProgress.done} / {bookAiProgress.total} 页 · 已发现{" "}
+                  {bookAiProgress.suggestions_found} 条建议
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-[#cfe2d7]">
+                <div
+                  className="h-full rounded-full bg-[#1f5d4b] transition-all"
+                  style={{
+                    width: `${Math.round(
+                      (bookAiProgress.done / Math.max(1, bookAiProgress.total)) * 100
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {!bookAiRunning && (bookAiProgress?.error || bookAiFeedback) && (
+            <div
+              className={`rounded-md border px-2.5 py-1.5 text-[11px] ${
+                bookAiProgress?.error || bookAiFeedback?.ok === false
+                  ? "border-[#e6bfb5] bg-[#fdf0ec] text-[#96311c]"
+                  : "border-[#bdd9c8] bg-white text-[#1b5e49]"
+              }`}
+            >
+              {bookAiProgress?.error ?? bookAiProgress?.message ?? bookAiFeedback?.text}
+            </div>
+          )}
         </div>
       )}
 
@@ -1096,6 +1193,12 @@ figure img, img { max-width: 100%; height: auto; border-radius: 4px; }
                   {showHygiene && (
                     <div className="absolute left-0 top-7 z-30 w-48 rounded-md border border-[#c6d4cb] bg-white py-1 shadow-lg">
                       <button
+                        onClick={() => runHygiene("pseudo_latex")}
+                        className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
+                      >
+                        清理 OCR 伪 LaTeX 公式
+                      </button>
+                      <button
                         onClick={() => runHygiene("cjk_spaces")}
                         className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
                       >
@@ -1152,15 +1255,15 @@ figure img, img { max-width: 100%; height: auto; border-radius: 4px; }
                   >
                     {readerVertical ? "竖排" : "横排"}
                   </button>
-                  <select
+                  <Select
                     value={readerTheme}
-                    onChange={(e) => setReaderTheme(e.target.value as ReaderTheme)}
-                    className="rounded border border-[#c6d4cb] bg-white px-1.5 py-0.5"
-                  >
-                    <option value="paper">纸白</option>
-                    <option value="sepia">护眼</option>
-                    <option value="dark">深色</option>
-                  </select>
+                    onChange={(v) => setReaderTheme(v as ReaderTheme)}
+                    options={[
+                      { value: "paper", label: "纸白" },
+                      { value: "sepia", label: "护眼" },
+                      { value: "dark", label: "深色" },
+                    ]}
+                  />
                   <button
                     onClick={() => setReaderFontScale((s) => Math.max(80, s - 10))}
                     className="rounded border border-[#c6d4cb] bg-white px-1.5 py-0.5"
@@ -1176,16 +1279,16 @@ figure img, img { max-width: 100%; height: auto; border-radius: 4px; }
                 </>
               )}
               {payload?.has_adjacent_previous && (
-                <select
+                <Select
                   value={payload.boundary}
-                  onChange={(e) => changeBoundary(e.target.value as Boundary)}
-                  className="rounded border border-[#c6d4cb] bg-white px-2 py-0.5 text-xs text-[#173c30]"
+                  onChange={(v) => void changeBoundary(v as Boundary)}
                   title="切换跨页接段 (⌘/Ctrl + J)"
-                >
-                  <option value="Auto">{autoJoinText}</option>
-                  <option value="Join">强制接上一段</option>
-                  <option value="Separate">强制另起一段</option>
-                </select>
+                  options={[
+                    { value: "Auto", label: autoJoinText },
+                    { value: "Join", label: "强制接上一段" },
+                    { value: "Separate", label: "强制另起一段" },
+                  ]}
+                />
               )}
             </div>
           </div>

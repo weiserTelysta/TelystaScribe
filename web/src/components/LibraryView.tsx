@@ -10,6 +10,7 @@ import {
   Upload,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { Select } from "./ui/Select";
 import type { BookProfile, Direction, ProjectDetail, ProjectSummary } from "../lib/types";
 
 interface Props {
@@ -285,17 +286,18 @@ export function LibraryView({
               </label>
               <label className="flex flex-col gap-1 text-xs text-[#264d3e]">
                 排版预设模板
-                <select
+                <Select
                   value={pdfDraft.profile}
-                  onChange={(e) =>
-                    setPdfDraft({ ...pdfDraft, profile: e.target.value as BookProfile })
+                  onChange={(v) =>
+                    setPdfDraft({ ...pdfDraft, profile: v as BookProfile })
                   }
-                  className="rounded border border-[#bfd0c5] bg-white px-2.5 py-1.5 text-sm"
-                >
-                  <option value="historical">历史文献（多级标题 / 严格注记 / 表格）</option>
-                  <option value="classical_poetry">古籍诗集（五七言分行 / 圈号集注）</option>
-                  <option value="modern_prose">现代通识（纯 Markdown 结构）</option>
-                </select>
+                  className="w-full py-1.5"
+                  options={[
+                    { value: "historical", label: "历史文献（多级标题 / 严格注记 / 表格）" },
+                    { value: "classical_poetry", label: "古籍诗集（五七言分行 / 圈号集注）" },
+                    { value: "modern_prose", label: "现代通识（纯 Markdown 结构）" },
+                  ]}
+                />
               </label>
               <div className="flex items-end justify-end gap-2">
                 <button
@@ -343,17 +345,18 @@ export function LibraryView({
               </label>
               <label className="flex flex-col gap-1 text-xs text-[#264d3e]">
                 排版预设模板
-                <select
+                <Select
                   value={blankDraft.profile}
-                  onChange={(e) =>
-                    setBlankDraft({ ...blankDraft, profile: e.target.value as BookProfile })
+                  onChange={(v) =>
+                    setBlankDraft({ ...blankDraft, profile: v as BookProfile })
                   }
-                  className="rounded border border-[#bfd0c5] bg-white px-2.5 py-1.5 text-sm"
-                >
-                  <option value="historical">历史文献</option>
-                  <option value="classical_poetry">古籍诗集</option>
-                  <option value="modern_prose">现代通识</option>
-                </select>
+                  className="w-full py-1.5"
+                  options={[
+                    { value: "historical", label: "历史文献" },
+                    { value: "classical_poetry", label: "古籍诗集" },
+                    { value: "modern_prose", label: "现代通识" },
+                  ]}
+                />
               </label>
               <div className="flex items-end justify-end gap-2">
                 <button

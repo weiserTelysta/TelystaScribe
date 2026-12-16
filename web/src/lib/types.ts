@@ -310,6 +310,9 @@ export interface ConnectionCheck {
 export interface StructureSuggestion {
   block_key: string;
   role: BlockRoleOverride;
+  align?: TextAlign | null;
+  no_indent?: boolean;
+  page_break_before?: boolean;
   split_chapter_before: boolean;
   reason: string;
 }
