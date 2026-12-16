@@ -477,6 +477,18 @@ fn reset_ocr_chunk(root: String, chunk_index: usize) -> Result<Vec<ChunkStatus>,
 }
 
 #[tauri::command]
+fn reset_all_unfinished_chunks(root: String) -> Result<Vec<ChunkStatus>, String> {
+    let book = Project::open(Path::new(&root))?;
+    let statuses = book.chunk_statuses();
+    for c in statuses {
+        if c.state != "completed" && c.state != "pending" {
+            book.reset_chunk(c.index)?;
+        }
+    }
+    Ok(book.chunk_statuses())
+}
+
+#[tauri::command]
 fn import_ocr_job_dir(root: String, job_json_path: String) -> Result<ProjectDetail, String> {
     let book = Project::open(Path::new(&root))?;
     let path = Path::new(&job_json_path);
@@ -695,12 +707,25 @@ fn resolve_vision_ocr_target(cfg: &AiConfig) -> Result<(ProviderConfig, String),
 }
 
 #[tauri::command]
-fn pause_project_ocr(root: String, state: State<'_, AppState>) -> Result<(), String> {
+fn pause_project_ocr(root: String, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let canonical = Path::new(&root)
         .canonicalize()
         .unwrap_or_else(|_| PathBuf::from(&root));
     if let Some(flag) = state.project_ocr_pauses.lock().unwrap().get(&canonical) {
         flag.store(true, Ordering::Release);
+        if let Ok(book) = Project::open(&canonical) {
+            let _ = app.emit(
+                "ocr-progress",
+                OcrProgressEvent {
+                    root: canonical.to_string_lossy().into_owned(),
+                    done: book.completed_pages(),
+                    total: book.pages.len() as u32,
+                    message: "正在停止识别，等待当前传输收尾（云端回执已保留）…".into(),
+                    finished: false,
+                    error: None,
+                },
+            );
+        }
     }
     Ok(())
 }
@@ -1670,6 +1695,8 @@ fn get_ai_presets() -> Vec<ProviderPreset> {
 #[tauri::command]
 fn get_ai_config(state: State<'_, AppState>) -> AiConfigSnapshot {
     let config = ai::load_config(&state.data_dir);
+    let paddle_saved = ai::has_paddle_key_cached(&config);
+    let custom_ocr_saved = ai::has_custom_ocr_key_cached(&config);
     let providers = config
         .providers
         .into_iter()
@@ -1685,39 +1712,99 @@ fn get_ai_config(state: State<'_, AppState>) -> AiConfigSnapshot {
         providers,
         roles: config.roles,
         ocr: config.ocr,
-        paddle_saved: ai::has_paddle_key(),
-        custom_ocr_saved: ai::has_custom_ocr_key(),
+        paddle_saved,
+        custom_ocr_saved,
     }
 }
 
 #[tauri::command]
-fn save_ai_config(config: AiConfig, state: State<'_, AppState>) -> Result<(), String> {
+fn save_ai_config(mut config: AiConfig, state: State<'_, AppState>) -> Result<(), String> {
+    // Preserve non-secret key_saved flags from existing config so UI edits never clear them
+    let existing = ai::load_config(&state.data_dir);
+    for p in &mut config.providers {
+        if !p.key_saved
+            && existing
+                .providers
+                .iter()
+                .any(|old| old.id == p.id && old.key_saved)
+        {
+            p.key_saved = true;
+        }
+    }
+    if !config.ocr.paddle_key_saved && existing.ocr.paddle_key_saved {
+        config.ocr.paddle_key_saved = true;
+    }
+    if !config.ocr.custom_ocr_key_saved && existing.ocr.custom_ocr_key_saved {
+        config.ocr.custom_ocr_key_saved = true;
+    }
     ai::save_config(&state.data_dir, &config)
 }
 
 #[tauri::command]
-fn save_provider_key(provider_id: String, key: String) -> Result<(), String> {
-    ai::save_provider_key(&provider_id, &key)
+fn save_provider_key(
+    provider_id: String,
+    key: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    ai::save_provider_key(&provider_id, &key)?;
+    let mut cfg = ai::load_config(&state.data_dir);
+    if let Some(p) = cfg.providers.iter_mut().find(|p| p.id == provider_id) {
+        p.key_saved = true;
+        let _ = ai::save_config(&state.data_dir, &cfg);
+    }
+    Ok(())
 }
 
 #[tauri::command]
-fn delete_provider_key(provider_id: String) -> Result<(), String> {
-    ai::delete_provider_key(&provider_id)
+fn delete_provider_key(provider_id: String, state: State<'_, AppState>) -> Result<(), String> {
+    ai::delete_provider_key(&provider_id)?;
+    let mut cfg = ai::load_config(&state.data_dir);
+    if let Some(p) = cfg.providers.iter_mut().find(|p| p.id == provider_id) {
+        p.key_saved = false;
+        let _ = ai::save_config(&state.data_dir, &cfg);
+    }
+    Ok(())
 }
 
 #[tauri::command]
-fn save_paddle_key(token: String) -> Result<(), String> {
-    ai::save_paddle_key(&token)
+fn save_paddle_key(token: String, state: State<'_, AppState>) -> Result<(), String> {
+    ai::save_paddle_key(&token)?;
+    let mut cfg = ai::load_config(&state.data_dir);
+    cfg.ocr.paddle_key_saved = true;
+    let _ = ai::save_config(&state.data_dir, &cfg);
+    Ok(())
 }
 
 #[tauri::command]
-fn save_custom_ocr_key(key: String) -> Result<(), String> {
-    ai::save_custom_ocr_key(&key)
+fn save_custom_ocr_key(key: String, state: State<'_, AppState>) -> Result<(), String> {
+    ai::save_custom_ocr_key(&key)?;
+    let mut cfg = ai::load_config(&state.data_dir);
+    cfg.ocr.custom_ocr_key_saved = true;
+    let _ = ai::save_config(&state.data_dir, &cfg);
+    Ok(())
 }
 
 #[tauri::command]
-async fn test_ai_provider(provider: ProviderConfig) -> Result<ConnectionCheck, String> {
-    blocking(move || Ok(ai::test_connection(&provider))).await
+async fn test_ai_provider(
+    provider: ProviderConfig,
+    state: State<'_, AppState>,
+) -> Result<ConnectionCheck, String> {
+    let data_dir = state.data_dir.clone();
+    let provider_id = provider.id.clone();
+    blocking(move || {
+        let res = ai::test_connection(&provider);
+        if res.ok {
+            let mut cfg = ai::load_config(&data_dir);
+            if let Some(p) = cfg.providers.iter_mut().find(|p| p.id == provider_id)
+                && !p.key_saved
+            {
+                p.key_saved = true;
+                let _ = ai::save_config(&data_dir, &cfg);
+            }
+        }
+        Ok(res)
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -1749,10 +1836,9 @@ fn resolve_text_role_target(
             return Ok((p.clone(), target.model.clone()));
         }
     }
-    // Auto-fallback: prefer a provider that already has credentials configured
+    // Auto-fallback: prefer a provider that already has credentials configured (non-prompting!)
     if let Some(p) = config.providers.iter().find(|p| {
-        !p.default_model.trim().is_empty()
-            && (!p.requires_key || ai::resolve_provider_key(p).is_some())
+        !p.default_model.trim().is_empty() && (!p.requires_key || ai::key_source(p) != "none")
     }) {
         return Ok((p.clone(), p.default_model.clone()));
     }
@@ -2251,6 +2337,7 @@ pub fn run() {
             delete_project,
             get_chunk_statuses,
             reset_ocr_chunk,
+            reset_all_unfinished_chunks,
             import_ocr_job_dir,
             start_project_ocr,
             pause_project_ocr,

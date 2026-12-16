@@ -62,6 +62,8 @@ export const api = {
   getChunkStatuses: (root: string) => invoke<ChunkStatus[]>("get_chunk_statuses", { root }),
   resetOcrChunk: (root: string, chunkIndex: number) =>
     invoke<ChunkStatus[]>("reset_ocr_chunk", { root, chunkIndex }),
+  resetAllUnfinishedChunks: (root: string) =>
+    invoke<ChunkStatus[]>("reset_all_unfinished_chunks", { root }),
   importOcrJobDir: (root: string, jobJsonPath: string) =>
     invoke<ProjectDetail>("import_ocr_job_dir", { root, jobJsonPath }),
   startProjectOcr: (root: string, limit?: number, engineOverride?: string) =>

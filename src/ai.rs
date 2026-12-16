@@ -6,9 +6,11 @@ use crate::review::{Request, ReviewProvider, Suggestion};
 use reqwest::blocking::Client;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const CONFIG_FILE: &str = "ai-config.json";
@@ -50,6 +52,10 @@ pub struct ProviderConfig {
     pub api_key_env: Option<String>,
     #[serde(default = "default_true")]
     pub requires_key: bool,
+    /// Non-secret metadata flag tracking whether a credential was saved in OS keyring
+    /// so UI status queries never trigger macOS Keychain password prompts.
+    #[serde(default)]
+    pub key_saved: bool,
 }
 
 fn default_true() -> bool {
@@ -101,6 +107,10 @@ pub struct OcrConfig {
     pub custom_model: String,
     #[serde(default = "default_custom_auth_header")]
     pub custom_auth_header: String,
+    #[serde(default)]
+    pub paddle_key_saved: bool,
+    #[serde(default)]
+    pub custom_ocr_key_saved: bool,
 }
 
 fn default_paddle_url() -> String {
@@ -134,6 +144,8 @@ impl Default for OcrConfig {
             custom_url: default_custom_ocr_url(),
             custom_model: default_custom_ocr_model(),
             custom_auth_header: default_custom_auth_header(),
+            paddle_key_saved: false,
+            custom_ocr_key_saved: false,
         }
     }
 }
@@ -337,25 +349,63 @@ pub fn sanitize_secret(raw: &str) -> String {
         .to_owned()
 }
 
+fn secret_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn read_keyring_cached(account: &str) -> Result<Option<String>, String> {
+    if let Some(cached) = secret_cache().lock().unwrap().get(account).cloned() {
+        return Ok(cached);
+    }
+    match keyring_entry(account)?.get_password() {
+        Ok(secret) if !secret.trim().is_empty() => {
+            secret_cache()
+                .lock()
+                .unwrap()
+                .insert(account.to_owned(), Some(secret.clone()));
+            Ok(Some(secret))
+        }
+        Ok(_) | Err(keyring::Error::NoEntry) => {
+            secret_cache()
+                .lock()
+                .unwrap()
+                .insert(account.to_owned(), None);
+            Ok(None)
+        }
+        Err(other) => Err(format!("无法读取系统凭据库。{other}")),
+    }
+}
+
 pub fn save_paddle_key(token: &str) -> Result<(), String> {
     let clean = sanitize_secret(token);
     crate::paddle::authorization(&clean)?;
     keyring_entry(PADDLE_ACCOUNT)?
         .set_password(&clean)
-        .map_err(|e| format!("保存 PaddleOCR 凭据失败。{e}"))
+        .map_err(|e| format!("保存 PaddleOCR 凭据失败。{e}"))?;
+    secret_cache()
+        .lock()
+        .unwrap()
+        .insert(PADDLE_ACCOUNT.to_owned(), Some(clean));
+    Ok(())
 }
 
 pub fn read_paddle_key() -> Result<String, String> {
-    keyring_entry(PADDLE_ACCOUNT)?
-        .get_password()
-        .map_err(|e| match e {
-            keyring::Error::NoEntry => "请在设置中保存 PaddleOCR 的 AI Studio Access Token。".into(),
-            other => format!("无法读取 PaddleOCR 凭据。{other}"),
-        })
+    match read_keyring_cached(PADDLE_ACCOUNT)? {
+        Some(secret) => Ok(secret),
+        None => Err("请在设置中保存 OCR Access Token。".into()),
+    }
 }
 
-pub fn has_paddle_key() -> bool {
-    read_paddle_key().is_ok()
+pub fn has_paddle_key_cached(config: &AiConfig) -> bool {
+    if config.ocr.paddle_key_saved {
+        return true;
+    }
+    secret_cache()
+        .lock()
+        .unwrap()
+        .get(PADDLE_ACCOUNT)
+        .is_some_and(|v| v.is_some())
 }
 
 pub fn save_custom_ocr_key(key: &str) -> Result<(), String> {
@@ -365,18 +415,27 @@ pub fn save_custom_ocr_key(key: &str) -> Result<(), String> {
     }
     keyring_entry(CUSTOM_OCR_ACCOUNT)?
         .set_password(&clean)
-        .map_err(|e| format!("保存自定义 OCR 凭据失败。{e}"))
+        .map_err(|e| format!("保存自定义 OCR 凭据失败。{e}"))?;
+    secret_cache()
+        .lock()
+        .unwrap()
+        .insert(CUSTOM_OCR_ACCOUNT.to_owned(), Some(clean));
+    Ok(())
 }
 
 pub fn read_custom_ocr_key() -> Option<String> {
-    keyring_entry(CUSTOM_OCR_ACCOUNT)
-        .and_then(|e| e.get_password().map_err(|err| err.to_string()))
-        .ok()
-        .filter(|s| !s.trim().is_empty())
+    read_keyring_cached(CUSTOM_OCR_ACCOUNT).ok().flatten()
 }
 
-pub fn has_custom_ocr_key() -> bool {
-    read_custom_ocr_key().is_some()
+pub fn has_custom_ocr_key_cached(config: &AiConfig) -> bool {
+    if config.ocr.custom_ocr_key_saved {
+        return true;
+    }
+    secret_cache()
+        .lock()
+        .unwrap()
+        .get(CUSTOM_OCR_ACCOUNT)
+        .is_some_and(|v| v.is_some())
 }
 
 fn provider_account(provider_id: &str) -> String {
@@ -388,25 +447,28 @@ pub fn save_provider_key(provider_id: &str, key: &str) -> Result<(), String> {
     if clean.is_empty() || clean.len() > 8192 || !clean.bytes().all(|b| b.is_ascii_graphic()) {
         return Err("API Key 格式无效（仅允许可见 ASCII 字符，请检查是否误粘了中文或空格）。".into());
     }
-    keyring_entry(&provider_account(provider_id))?
+    let account = provider_account(provider_id);
+    keyring_entry(&account)?
         .set_password(&clean)
-        .map_err(|e| format!("保存 API Key 失败。{e}"))
+        .map_err(|e| format!("保存 API Key 失败。{e}"))?;
+    secret_cache()
+        .lock()
+        .unwrap()
+        .insert(account, Some(clean));
+    Ok(())
 }
 
 pub fn delete_provider_key(provider_id: &str) -> Result<(), String> {
-    match keyring_entry(&provider_account(provider_id))?.delete_credential() {
+    let account = provider_account(provider_id);
+    secret_cache().lock().unwrap().remove(&account);
+    match keyring_entry(&account)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(format!("删除 API Key 失败。{e}")),
     }
 }
 
 pub fn resolve_provider_key(provider: &ProviderConfig) -> Option<String> {
-    if let Ok(secret) = keyring_entry(&provider_account(&provider.id)).and_then(|e| {
-        e.get_password().map_err(|err| err.to_string())
-    }) && !secret.trim().is_empty()
-    {
-        return Some(secret);
-    }
+    // Check environment variable first (zero OS Keychain prompts!)
     if let Some(env_name) = provider.api_key_env.as_deref()
         && !env_name.trim().is_empty()
         && let Ok(val) = std::env::var(env_name.trim())
@@ -414,24 +476,30 @@ pub fn resolve_provider_key(provider: &ProviderConfig) -> Option<String> {
     {
         return Some(val);
     }
-    None
+    read_keyring_cached(&provider_account(&provider.id))
+        .ok()
+        .flatten()
 }
 
+/// Non-prompting key status check for UI rendering (NEVER triggers OS Keychain dialogs).
 pub fn key_source(provider: &ProviderConfig) -> &'static str {
-    if keyring_entry(&provider_account(&provider.id))
-        .and_then(|e| e.get_password().map_err(|err| err.to_string()))
-        .is_ok_and(|s| !s.trim().is_empty())
-    {
-        "keyring"
-    } else if provider
+    if provider
         .api_key_env
         .as_deref()
         .is_some_and(|env| std::env::var(env.trim()).is_ok_and(|v| !v.trim().is_empty()))
     {
-        "env"
-    } else {
-        "none"
+        return "env";
     }
+    if provider.key_saved
+        || secret_cache()
+            .lock()
+            .unwrap()
+            .get(&provider_account(&provider.id))
+            .is_some_and(|v| v.is_some())
+    {
+        return "keyring";
+    }
+    "none"
 }
 
 fn http_client(base_url: &str) -> Result<Client, String> {

@@ -34,7 +34,23 @@ export function OcrStage({
   const [engineChoice, setEngineChoice] = useState<
     "default" | "ai_vision" | "custom_http" | "paddle_ocr"
   >("default");
+  const [pausing, setPausing] = useState(false);
   const running = ocrProgress !== null && !ocrProgress.finished;
+
+  useEffect(() => {
+    if (!running) {
+      setPausing(false);
+    }
+  }, [running]);
+
+  // Periodically refresh chunk cards while OCR is active so statuses update live
+  useEffect(() => {
+    if (!running) return;
+    const id = window.setInterval(() => {
+      void loadChunks();
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, [running, project.root]);
 
   const loadChunks = async () => {
     try {
@@ -62,9 +78,21 @@ export function OcrStage({
   };
 
   const pauseOcr = async () => {
+    setPausing(true);
     try {
       await api.pauseProjectOcr(project.root);
-      onNotify("已立即中止 OCR 轮询并保留已完成页与云端回执。");
+      onNotify("已发送停止信号：轮询将立即中止，正在上传的批次收尾后自动停下。");
+    } catch (e) {
+      setPausing(false);
+      onNotify(String(e), true);
+    }
+  };
+
+  const resetAllPending = async () => {
+    try {
+      const updated = await api.resetAllUnfinishedChunks(project.root);
+      setChunks(updated);
+      onNotify("已终止并清空所有未完成批次的云端回执（已完成页均保留），可重新提交或切换 OCR 引擎。");
     } catch (e) {
       onNotify(String(e), true);
     }
@@ -158,11 +186,12 @@ export function OcrStage({
             </button>
             {running ? (
               <button
+                disabled={pausing}
                 onClick={pauseOcr}
-                className="inline-flex items-center gap-1 rounded-md bg-[#9e4029] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#823320]"
+                className="inline-flex items-center gap-1 rounded-md bg-[#9e4029] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#823320] disabled:opacity-60"
               >
                 <Pause className="h-3.5 w-3.5" />
-                暂停识别
+                {pausing ? "正在停止…" : "暂停 / 终止识别"}
               </button>
             ) : (
               <button
@@ -205,9 +234,21 @@ export function OcrStage({
 
       {/* Chunk Cards */}
       <div className="mt-4 flex-1 overflow-y-auto">
-        <div className="mb-2 flex items-center justify-between text-xs text-[#547063]">
-          <span>分批明细（每批最多 24 页，遇云端失败或未确认提交可单批重置，不会丢失已完成页）</span>
-          <span>共 {chunks.length} 批</span>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#547063]">
+          <span>分批明细（每批最多 24 页，遇云端失败或未确认提交可单批/批量重置，不会丢失已完成页）</span>
+          <div className="flex items-center gap-2">
+            {!running &&
+              chunks.some((c) => c.state !== "completed" && c.state !== "pending") && (
+                <button
+                  onClick={() => void resetAllPending()}
+                  className="inline-flex items-center gap-1 rounded border border-[#e3c7be] bg-white px-2 py-0.5 text-[11px] text-[#9e3f27] hover:bg-[#fdf2ef]"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  重置所有未完成批次
+                </button>
+              )}
+            <span>共 {chunks.length} 批</span>
+          </div>
         </div>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
           {chunks.map((c) => {

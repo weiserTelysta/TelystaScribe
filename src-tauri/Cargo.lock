@@ -3850,7 +3850,7 @@ dependencies = [
 
 [[package]]
 name = "telysta-scribe"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "dirs 6.0.0",
  "keyring",
@@ -3868,7 +3868,7 @@ dependencies = [
 
 [[package]]
 name = "telysta-scribe-desktop"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",

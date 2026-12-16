@@ -88,17 +88,27 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
     ocr: patch.ocr ?? snapshot.ocr,
   });
 
-  const saveConfigObject = async (next: AiConfig) => {
+  const saveConfigObject = async (next: AiConfig, reloadAfter = true) => {
     try {
       await api.saveAiConfig(next);
-      await load();
+      if (reloadAfter) {
+        await load();
+      }
     } catch (e) {
       showNotice(String(e), false);
     }
   };
 
+  const patchOcrLocal = (patch: Partial<OcrConfig>) => {
+    setSnapshot((prev) =>
+      prev ? { ...prev, ocr: { ...prev.ocr, ...patch } } : prev
+    );
+  };
+
   const updateOcr = async (patch: Partial<OcrConfig>) => {
-    await saveConfigObject(buildConfig({ ocr: { ...snapshot.ocr, ...patch } }));
+    const nextOcr = { ...snapshot.ocr, ...patch };
+    setSnapshot((prev) => (prev ? { ...prev, ocr: nextOcr } : prev));
+    await saveConfigObject(buildConfig({ ocr: nextOcr }), false);
   };
 
   const addProviderFromPreset = async () => {
@@ -134,11 +144,20 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
     showNotice(`已添加 ${preset.name} 配置槽。`);
   };
 
-  const updateProvider = async (idx: number, patch: Partial<ProviderConfig>) => {
-    const list = snapshot.providers.map((x, i) =>
-      i === idx ? { ...x.config, ...patch } : x.config
-    );
-    await saveConfigObject(buildConfig({ providers: list }));
+  const patchProviderLocal = (idx: number, patch: Partial<ProviderConfig>) => {
+    setSnapshot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        providers: prev.providers.map((x, i) =>
+          i === idx ? { ...x, config: { ...x.config, ...patch } } : x
+        ),
+      };
+    });
+  };
+
+  const flushProviders = async () => {
+    await saveConfigObject(buildConfig({}), false);
   };
 
   const removeProvider = async (id: string) => {
@@ -396,7 +415,8 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                     <span className="text-[11px] text-[#547063]">API Endpoint URL</span>
                     <input
                       value={snapshot.ocr.paddle_url}
-                      onChange={(e) => void updateOcr({ paddle_url: e.target.value })}
+                      onChange={(e) => patchOcrLocal({ paddle_url: e.target.value })}
+                      onBlur={() => void saveConfigObject(buildConfig({}), false)}
                       placeholder="https://... 或 http://127.0.0.1:8080/api/v2/ocr/jobs"
                       className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
                     />
@@ -405,7 +425,8 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                     <span className="text-[11px] text-[#547063]">模型名</span>
                     <input
                       value={snapshot.ocr.paddle_model}
-                      onChange={(e) => void updateOcr({ paddle_model: e.target.value })}
+                      onChange={(e) => patchOcrLocal({ paddle_model: e.target.value })}
+                      onBlur={() => void saveConfigObject(buildConfig({}), false)}
                       placeholder="PaddleOCR-VL-1.8"
                       className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
                     />
@@ -498,7 +519,8 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                     <span className="text-[11px] text-[#547063]">Endpoint URL</span>
                     <input
                       value={snapshot.ocr.custom_url}
-                      onChange={(e) => void updateOcr({ custom_url: e.target.value })}
+                      onChange={(e) => patchOcrLocal({ custom_url: e.target.value })}
+                      onBlur={() => void saveConfigObject(buildConfig({}), false)}
                       placeholder="https://api.mistral.ai/v1/ocr 或 http://127.0.0.1:8000/ocr"
                       className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
                     />
@@ -507,7 +529,8 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                     <span className="text-[11px] text-[#547063]">模型名（可选）</span>
                     <input
                       value={snapshot.ocr.custom_model}
-                      onChange={(e) => void updateOcr({ custom_model: e.target.value })}
+                      onChange={(e) => patchOcrLocal({ custom_model: e.target.value })}
+                      onBlur={() => void saveConfigObject(buildConfig({}), false)}
                       placeholder="mistral-ocr-latest"
                       className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
                     />
@@ -583,8 +606,9 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                     <input
                       value={snapshot.ocr.vision_model ?? ""}
                       onChange={(e) =>
-                        void updateOcr({ vision_model: e.target.value })
+                        patchOcrLocal({ vision_model: e.target.value })
                       }
+                      onBlur={() => void saveConfigObject(buildConfig({}), false)}
                       placeholder="如 gemini-2.5-flash / qwen-vl-max / qwen2.5vl:7b"
                       className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
                     />
@@ -617,21 +641,19 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
             </div>
 
             {snapshot.providers.length > 0 && (
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#cfe0d6] bg-[#edf6f1] px-3 py-2">
-                <span className="font-medium text-[#173c30]">
+              <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-[#cfe0d6] bg-[#edf6f1] px-3 py-2">
+                <span className="shrink-0 font-medium text-[#173c30]">
                   当前默认使用的已保存 AI：
                 </span>
-                <div className="flex items-center gap-2">
-                  <Select
-                    value={activeDefaultProviderId}
-                    onChange={(pid) => void setDefaultProvider(pid)}
-                    className="min-w-52"
-                    options={snapshot.providers.map((p) => ({
-                      value: p.config.id,
-                      label: `${p.config.name} (${p.config.default_model || "未填模型"})`,
-                    }))}
-                  />
-                </div>
+                <Select
+                  value={activeDefaultProviderId}
+                  onChange={(pid) => void setDefaultProvider(pid)}
+                  className="min-w-44 max-w-full flex-1"
+                  options={snapshot.providers.map((p) => ({
+                    value: p.config.id,
+                    label: `${p.config.name} (${p.config.default_model || "未填模型"})`,
+                  }))}
+                />
               </div>
             )}
 
@@ -655,8 +677,9 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                           <input
                             value={config.name}
                             onChange={(e) =>
-                              updateProvider(idx, { name: e.target.value })
+                              patchProviderLocal(idx, { name: e.target.value })
                             }
+                            onBlur={() => void flushProviders()}
                             className="w-40 rounded border border-[#c6d4cb] bg-white px-2 py-0.5 font-medium"
                           />
                           <span className="rounded bg-[#eef3ef] px-1.5 py-0.5 font-mono text-[10px] text-[#456056]">
@@ -708,8 +731,9 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                           <input
                             value={config.base_url}
                             onChange={(e) =>
-                              updateProvider(idx, { base_url: e.target.value })
+                              patchProviderLocal(idx, { base_url: e.target.value })
                             }
+                            onBlur={() => void flushProviders()}
                             className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
                           />
                         </label>
@@ -719,8 +743,9 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                             list={`models-${config.id}`}
                             value={config.default_model}
                             onChange={(e) =>
-                              updateProvider(idx, { default_model: e.target.value })
+                              patchProviderLocal(idx, { default_model: e.target.value })
                             }
+                            onBlur={() => void flushProviders()}
                             className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
                           />
                           <datalist id={`models-${config.id}`}>
@@ -739,10 +764,11 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                           <input
                             value={config.api_key_env ?? ""}
                             onChange={(e) =>
-                              updateProvider(idx, {
+                              patchProviderLocal(idx, {
                                 api_key_env: e.target.value.trim() || null,
                               })
                             }
+                            onBlur={() => void flushProviders()}
                             placeholder="如 DEEPSEEK_API_KEY"
                             className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
                           />
