@@ -6,7 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use telysta_scribe::{
-    ai::{self, AiConfig, ConnectionCheck, ProviderConfig, ProviderPreset, StructureSuggestion},
+    ai::{
+        self, AiConfig, ConnectionCheck, ProviderConfig, ProviderPreset, RoleTarget,
+        StructureSuggestion,
+    },
     book::{
         self, BlockSummary, BookMeta, ChapterSummary, CompiledPreview, PreflightReport,
         ReviewState, StandaloneChapter, StructureConfig,
@@ -16,7 +19,7 @@ use telysta_scribe::{
     project::{self, ChunkStatus, Progress, Project, ProjectSummary, SearchMatch, ViewState},
     queue::{self, Plan, Queue, Status, Task},
     reading::{self, Boundary},
-    review::{self, Suggestion},
+    review::{self, Finding, Suggestion},
     scheduler,
 };
 
@@ -1557,6 +1560,91 @@ async fn test_ai_provider(provider: ProviderConfig) -> Result<ConnectionCheck, S
     blocking(move || Ok(ai::test_connection(&provider))).await
 }
 
+#[derive(Serialize)]
+struct PageProofreadResponse {
+    suggestions: Vec<Suggestion>,
+    used_vision: bool,
+    vision_request: Option<String>,
+    review_state: ReviewState,
+}
+
+struct SmartProofreadOutcome {
+    suggestions: Vec<Suggestion>,
+    used_vision: bool,
+    pending_vision_reason: Option<String>,
+}
+
+/// Resolves a text-capable AI provider+model for a role, automatically falling back to
+/// any configured provider so users who added a provider + API key don't get blocked by
+/// an unbound role dropdown.
+fn resolve_text_role_target(
+    config: &AiConfig,
+    primary: Option<&RoleTarget>,
+    secondary: Option<&RoleTarget>,
+) -> Result<(ProviderConfig, String), String> {
+    for target in [primary, secondary].into_iter().flatten() {
+        if !target.model.trim().is_empty()
+            && let Some(p) = config.providers.iter().find(|p| p.id == target.provider_id)
+        {
+            return Ok((p.clone(), target.model.clone()));
+        }
+    }
+    // Auto-fallback: prefer a provider that already has credentials configured
+    if let Some(p) = config.providers.iter().find(|p| {
+        !p.default_model.trim().is_empty()
+            && (!p.requires_key || ai::resolve_provider_key(p).is_some())
+    }) {
+        return Ok((p.clone(), p.default_model.clone()));
+    }
+    if let Some(p) = config
+        .providers
+        .iter()
+        .find(|p| !p.default_model.trim().is_empty())
+    {
+        return Ok((p.clone(), p.default_model.clone()));
+    }
+    Err("请先在「设置 → AI 服务」中添加至少一个 AI 服务商并保存 API Key。".into())
+}
+
+fn resolve_explicit_vision_target(config: &AiConfig) -> Option<(ProviderConfig, String)> {
+    config.roles.vision.as_ref().and_then(|v| {
+        if v.model.trim().is_empty() {
+            return None;
+        }
+        config
+            .providers
+            .iter()
+            .find(|p| p.id == v.provider_id)
+            .map(|p| (p.clone(), v.model.clone()))
+    })
+}
+
+fn record_vision_request_finding(rev: &mut ReviewState, page: u32, reason: &str) {
+    let note = format!("AI 请求查看原图：{reason}");
+    if let Some(existing) = rev.findings.iter_mut().find(|f| f.page == page) {
+        existing
+            .reasons
+            .retain(|r| !r.starts_with("AI 请求查看原图："));
+        existing.reasons.push(note);
+    } else {
+        rev.findings.push(Finding {
+            page,
+            reasons: vec![note],
+            suggestions: Vec::new(),
+        });
+        rev.findings.sort_by_key(|f| f.page);
+    }
+}
+
+fn clear_vision_request_finding(rev: &mut ReviewState, page: u32) {
+    if let Some(existing) = rev.findings.iter_mut().find(|f| f.page == page) {
+        existing
+            .reasons
+            .retain(|r| !r.starts_with("AI 请求查看原图："));
+    }
+    rev.findings.retain(|f| !f.reasons.is_empty());
+}
+
 fn run_smart_page_proofread(
     book: &Project,
     config: &AiConfig,
@@ -1564,64 +1652,78 @@ fn run_smart_page_proofread(
     text: &str,
     reasons: &[String],
     force_vision: bool,
-) -> Result<(Vec<Suggestion>, bool), String> {
-    let proof_target = config
-        .roles
-        .proofread
-        .as_ref()
-        .or(config.roles.vision.as_ref())
-        .ok_or("请先在「设置 → AI 服务」中为「文本校勘建议」绑定服务商和模型。")?;
-    let proof_provider = config
-        .providers
-        .iter()
-        .find(|p| p.id == proof_target.provider_id)
-        .ok_or("找不到绑定的校勘 AI 服务商配置。")?;
+) -> Result<SmartProofreadOutcome, String> {
+    let (proof_provider, proof_model) = resolve_text_role_target(
+        config,
+        config.roles.proofread.as_ref(),
+        config.roles.vision.as_ref(),
+    )?;
 
-    let vision_pair: Option<(ProviderConfig, String)> = config
-        .roles
-        .vision
-        .as_ref()
-        .and_then(|v| {
-            config
-                .providers
-                .iter()
-                .find(|p| p.id == v.provider_id)
-                .map(|p| (p.clone(), v.model.clone()))
-        })
-        .or_else(|| resolve_vision_ocr_target(config).ok());
+    let vision_pair = resolve_explicit_vision_target(config);
 
     if force_vision && !book.is_standalone() {
         let (vp, vm) = vision_pair
             .as_ref()
-            .ok_or("请先在「设置 → AI 服务」中绑定多模态视觉模型（Vision）。")?;
+            .cloned()
+            .unwrap_or_else(|| (proof_provider.clone(), proof_model.clone()));
         let rendered = pdf::render_page(&book.source, page)?;
         let png = ai::encode_rgba_png(rendered.width, rendered.height, &rendered.rgba, 1200);
-        let outcome = ai::proofread_page_smart(vp, vm, page, text, reasons, Some(&png))?;
-        return Ok((outcome.suggestions, true));
+        let outcome = ai::proofread_page_smart(&vp, &vm, page, text, reasons, Some(&png))?;
+        return Ok(SmartProofreadOutcome {
+            suggestions: outcome.suggestions,
+            used_vision: true,
+            pending_vision_reason: None,
+        });
     }
 
-    // Pass 1: fast text + formatting AI proofreading, letting AI decide if image is needed
+    // Pass 1: ALWAYS send text only first; let AI decide if it needs the scanned page image
     let mut outcome =
-        ai::proofread_page_smart(proof_provider, &proof_target.model, page, text, reasons, None)?;
-    let static_needs = ai::page_visually_suspect(text, reasons).is_some();
-    let should_escalate = (outcome.needs_vision || static_needs) && !book.is_standalone();
+        ai::proofread_page_smart(&proof_provider, &proof_model, page, text, reasons, None)?;
     let mut used_vision = false;
+    let mut pending_vision_reason: Option<String> = None;
 
-    if should_escalate
-        && let Some((vp, vm)) = vision_pair
-        && let Ok(rendered) = pdf::render_page(&book.source, page)
-    {
-        let png = ai::encode_rgba_png(rendered.width, rendered.height, &rendered.rgba, 1200);
-        if let Ok(vis) = ai::proofread_page_smart(&vp, &vm, page, text, reasons, Some(&png)) {
-            used_vision = true;
-            for s in vis.suggestions {
-                if !outcome.suggestions.iter().any(|e| e.original == s.original) {
-                    outcome.suggestions.push(s);
+    if outcome.needs_vision && !book.is_standalone() {
+        let ask_reason = outcome
+            .vision_reason
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "文本存在疑似缺字、乱码或歧义，AI 建议对照原书扫描图确认".into());
+
+        // Pass 2: If a dedicated multimodal vision model is configured, fulfill the image request automatically
+        if let Some((vp, vm)) = vision_pair {
+            if let Ok(rendered) = pdf::render_page(&book.source, page) {
+                let png =
+                    ai::encode_rgba_png(rendered.width, rendered.height, &rendered.rgba, 1200);
+                let mut vis_reasons = reasons.to_vec();
+                vis_reasons.push(format!("文本初审 AI 请求重点核对原图：{ask_reason}"));
+                match ai::proofread_page_smart(&vp, &vm, page, text, &vis_reasons, Some(&png)) {
+                    Ok(vis) => {
+                        used_vision = true;
+                        for s in vis.suggestions {
+                            if !outcome.suggestions.iter().any(|e| e.original == s.original) {
+                                outcome.suggestions.push(s);
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        // Vision call failed (e.g. text-only model); keep Pass 1 suggestions and surface request
+                        pending_vision_reason = Some(ask_reason);
+                    }
                 }
+            } else {
+                pending_vision_reason = Some(ask_reason);
             }
+        } else {
+            // No multimodal model bound yet — surface the AI's image request cleanly instead of failing
+            pending_vision_reason = Some(ask_reason);
         }
     }
-    Ok((outcome.suggestions, used_vision))
+
+    Ok(SmartProofreadOutcome {
+        suggestions: outcome.suggestions,
+        used_vision,
+        pending_vision_reason,
+    })
 }
 
 #[tauri::command]
@@ -1631,7 +1733,7 @@ async fn ai_proofread_page(
     reasons: Vec<String>,
     use_vision: bool,
     state: State<'_, AppState>,
-) -> Result<Vec<Suggestion>, String> {
+) -> Result<PageProofreadResponse, String> {
     let data_dir = state.data_dir.clone();
     blocking(move || {
         let book = Project::open(Path::new(&root))?;
@@ -1645,16 +1747,26 @@ async fn ai_proofread_page(
             book.read_page(page)?.ok_or("本页尚未完成 OCR 识别。")?
         };
         let config = ai::load_config(&data_dir);
-        let (suggestions, _used_vision) =
+        let outcome =
             run_smart_page_proofread(&book, &config, page, &text, &reasons, use_vision)?;
         let mut rev = book.review_state();
-        if suggestions.is_empty() {
+        if outcome.suggestions.is_empty() {
             rev.ai_suggestions.remove(&page);
         } else {
-            rev.ai_suggestions.insert(page, suggestions.clone());
+            rev.ai_suggestions.insert(page, outcome.suggestions.clone());
+        }
+        if let Some(ref vr) = outcome.pending_vision_reason {
+            record_vision_request_finding(&mut rev, page, vr);
+        } else {
+            clear_vision_request_finding(&mut rev, page);
         }
         let _ = book.save_review_state(&rev);
-        Ok(suggestions)
+        Ok(PageProofreadResponse {
+            suggestions: outcome.suggestions,
+            used_vision: outcome.used_vision,
+            vision_request: outcome.pending_vision_reason,
+            review_state: rev,
+        })
     })
     .await
 }
@@ -1671,12 +1783,11 @@ fn start_book_ai_proofread(
     let book = Project::open(Path::new(&root))?;
     let canonical = book.root.clone();
     let config = ai::load_config(&state.data_dir);
-    let _check_target = config
-        .roles
-        .proofread
-        .as_ref()
-        .or(config.roles.vision.as_ref())
-        .ok_or("请先在「设置 → AI 服务」中为「文本校勘建议」绑定服务商和模型。")?;
+    let _check_target = resolve_text_role_target(
+        &config,
+        config.roles.proofread.as_ref(),
+        config.roles.vision.as_ref(),
+    )?;
 
     let review_state = book.review_state();
     let target_pages: Vec<u32> = match scope.as_str() {
@@ -1717,6 +1828,7 @@ fn start_book_ai_proofread(
         let mut done = 0usize;
         let mut total_suggestions = 0usize;
         let mut vision_pages = 0usize;
+        let mut vision_requested_pages = 0usize;
         let mut last_error: Option<String> = None;
 
         for page in target_pages {
@@ -1747,7 +1859,7 @@ fn start_book_ai_proofread(
                     total,
                     current_page: page,
                     suggestions_found: total_suggestions,
-                    message: format!("正在 AI 校勘与排版修复第 {page} 页（{}/{total}）…", done + 1),
+                    message: format!("正在文字初审第 {page} 页（{}/{total}）…", done + 1),
                     finished: false,
                     error: None,
                 },
@@ -1760,16 +1872,22 @@ fn start_book_ai_proofread(
                 .map(|f| f.reasons)
                 .unwrap_or_default();
             match run_smart_page_proofread(&book, &config, page, &text, &reasons, use_vision) {
-                Ok((list, used_vis)) => {
-                    if used_vis {
+                Ok(res) => {
+                    if res.used_vision {
                         vision_pages += 1;
                     }
-                    total_suggestions += list.len();
+                    total_suggestions += res.suggestions.len();
                     let mut st = book.review_state();
-                    if list.is_empty() {
+                    if res.suggestions.is_empty() {
                         st.ai_suggestions.remove(&page);
                     } else {
-                        st.ai_suggestions.insert(page, list);
+                        st.ai_suggestions.insert(page, res.suggestions);
+                    }
+                    if let Some(ref vr) = res.pending_vision_reason {
+                        vision_requested_pages += 1;
+                        record_vision_request_finding(&mut st, page, vr);
+                    } else {
+                        clear_vision_request_finding(&mut st, page);
                     }
                     let _ = book.save_review_state(&st);
                 }
@@ -1785,17 +1903,26 @@ fn start_book_ai_proofread(
             st.ai_proofread_pauses.lock().unwrap().remove(&canonical);
         }
         let stopped = pause.load(Ordering::Acquire);
-        let vis_note = if vision_pages > 0 {
-            format!("（其中 {vision_pages} 页由 AI 自动调用原图复核）")
-        } else {
+        let mut notes = Vec::new();
+        if vision_pages > 0 {
+            notes.push(format!("{vision_pages} 页按 AI 请求自动看图复核"));
+        }
+        if vision_requested_pages > 0 {
+            notes.push(format!(
+                "{vision_requested_pages} 页 AI 请求查看原图（已标入疑页）"
+            ));
+        }
+        let vis_note = if notes.is_empty() {
             String::new()
+        } else {
+            format!("（{}）", notes.join("；"))
         };
         let msg = if last_error.is_some() {
-            format!("AI 全文校勘中断（已完成 {done}/{total} 页，已保存 {total_suggestions} 条建议）")
+            format!("AI 校勘中断（已完成 {done}/{total} 页，已保存 {total_suggestions} 条建议）")
         } else if stopped {
-            format!("AI 全文校勘已停止（已完成 {done}/{total} 页，已保存 {total_suggestions} 条建议）")
+            format!("AI 校勘已停止（已完成 {done}/{total} 页，已保存 {total_suggestions} 条建议）")
         } else {
-            format!("AI 全文校勘完成：共处理 {done} 页{vis_note}，生成 {total_suggestions} 条待审阅建议")
+            format!("AI 校勘完成：共处理 {done} 页{vis_note}，生成 {total_suggestions} 条待审阅建议")
         };
         let _ = app_clone.emit(
             "ai-proofread-progress",
@@ -1916,22 +2043,16 @@ async fn ai_suggest_structure(
         let book = Project::open(Path::new(&root))?;
         let (_, blocks) = summarize_blocks(&book)?;
         let config = ai::load_config(&data_dir);
-        let target = config
-            .roles
-            .structure
-            .as_ref()
-            .or(config.roles.proofread.as_ref())
-            .ok_or("请先在「设置 → AI 服务」中为排版结构分析绑定模型。")?;
-        let provider = config
-            .providers
-            .iter()
-            .find(|p| p.id == target.provider_id)
-            .ok_or("找不到绑定的 AI 服务商配置。")?;
+        let (provider, model) = resolve_text_role_target(
+            &config,
+            config.roles.structure.as_ref(),
+            config.roles.proofread.as_ref(),
+        )?;
         let inputs: Vec<(String, String)> = blocks
             .into_iter()
             .map(|b| (b.key, format!("({}) {}", b.kind, b.preview)))
             .collect();
-        ai::suggest_structure(provider, &target.model, &inputs)
+        ai::suggest_structure(&provider, &model, &inputs)
     })
     .await
 }

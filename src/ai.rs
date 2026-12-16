@@ -766,13 +766,20 @@ pub fn proofread_page_smart(
     reasons: &[String],
     image_png: Option<&[u8]>,
 ) -> Result<ProofreadOutcome, String> {
-    let system = "你是严谨的历史文献 OCR 校勘与排版修复助手。原则：\
+    let vision_rule = if image_png.is_some() {
+        "3. 当前已附带本页扫描原图，请结合原图逐字核对疑难处、缺字或误识字，此时 needs_vision 设为 false；"
+    } else {
+        "3. 当前仅提供 OCR 文本（未附带原图）。请先基于文字完成校勘与排版修复；仅当你发现严重乱码、缺字、疑难符号或仅凭上下文无法确认、必须查看扫描原图才能判断的地方时，才将 needs_vision 设为 true，并在 vision_reason 中简明写明需要看图核对的具体位置或原因；"
+    };
+    let system = format!(
+        "你是严谨的历史文献 OCR 校勘与排版修复助手。原则：\
 1. 绝不改写文风，绝不擅自转换繁简体，绝不凭空增删史料内容；\
 2. 同时处理两类问题：\
    (a) 校勘纠错：确有把握的 OCR 误识字、专有名词误字、标点错误、注号误识；\
-   (b) 排版修复：清理 PaddleOCR 误输出为 LaTeX 公式的普通文字（如 $$ \\mathrm{...} $$、$$ \\begin{array}...\\end{array} $$、\\text{...} 还原为干净正文）、修复段内错乱断行与明显格式错误；\
-3. 判断本页是否需要对照扫描原图复核：仅当文本存在严重乱码、缺字、语义断裂或疑难符号仅凭文字无法确定时，设 needs_vision 为 true 并给出 vision_reason；\
-4. 只输出单个 JSON 对象：{\"needs_vision\":false,\"vision_reason\":null,\"suggestions\":[{\"original\":\"原文中唯一出现的精确片段\",\"replacement\":\"建议替换为\",\"reason\":\"简明理由\"}]}。";
+   (b) 排版修复：清理 PaddleOCR 误输出为 LaTeX 公式的普通文字（如 $$ \\mathrm{{...}} $$、$$ \\begin{{array}}...\\end{{array}} $$、\\text{{...}} 还原为干净正文）、修复段内错乱断行与明显格式错误；\
+{vision_rule}\
+4. 只输出单个 JSON 对象：{{\"needs_vision\":false,\"vision_reason\":null,\"suggestions\":[{{\"original\":\"原文中唯一出现的精确片段\",\"replacement\":\"建议替换为\",\"reason\":\"简明理由\"}}]}}。"
+    );
     let hints = if reasons.is_empty() {
         "全面检查错字、标点与 OCR 排版/伪公式问题".to_owned()
     } else {
@@ -781,7 +788,7 @@ pub fn proofread_page_smart(
     let user = format!(
         "原第 {page} 页（提示：{hints}）。\n\n请只返回 JSON 对象：\n\n{text}"
     );
-    let raw = chat_complete(provider, model, system, &user, image_png)?;
+    let raw = chat_complete(provider, model, &system, &user, image_png)?;
     let json_str = extract_json_block(&raw).ok_or("AI 返回结果不是有效的 JSON 格式。")?;
     if let Ok(mut outcome) = serde_json::from_str::<ProofreadOutcome>(json_str) {
         outcome.suggestions = filter_grounded_suggestions(text, outcome.suggestions);

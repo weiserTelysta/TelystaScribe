@@ -11,6 +11,7 @@ import type {
   ConnectionCheck,
   Direction,
   PagePayload,
+  PageProofreadResponse,
   PreflightReport,
   ProjectDetail,
   ProjectSummary,
@@ -197,7 +198,7 @@ export const api = {
     page: number,
     reasons: string[],
     useVision: boolean
-  ) => invoke<Suggestion[]>("ai_proofread_page", { root, page, reasons, useVision }),
+  ) => invoke<PageProofreadResponse>("ai_proofread_page", { root, page, reasons, useVision }),
   startBookAiProofread: (
     root: string,
     scope: "all" | "suspect" | "range",

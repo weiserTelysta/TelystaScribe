@@ -2,15 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   BookOpen,
-  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Columns2,
-  Eye,
   FileCode2,
   GitCompare,
-  Pause,
   RefreshCw,
   RotateCcw,
   Search,
@@ -22,7 +19,6 @@ import {
 import { api } from "../lib/api";
 import { Select } from "./ui/Select";
 import type {
-  AiProofreadProgressEvent,
   Boundary,
   CompiledPreview,
   Finding,
@@ -30,13 +26,14 @@ import type {
   ProjectDetail,
   ReviewState,
   SearchMatch,
-  Suggestion,
 } from "../lib/types";
 
 interface Props {
   project: ProjectDetail;
   initialPage?: number;
-  bookAiProgress: AiProofreadProgressEvent | null;
+  reloadNonce?: number;
+  onActivePageChange?: (page: number) => void;
+  onOpenAiDrawer?: () => void;
   onReviewStateChange: (state: ReviewState) => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
@@ -55,7 +52,9 @@ const READER_THEMES: Record<
 export function ProofreadStage({
   project,
   initialPage,
-  bookAiProgress,
+  reloadNonce = 0,
+  onActivePageChange,
+  onOpenAiDrawer,
   onReviewStateChange,
   onNotify,
 }: Props) {
@@ -94,21 +93,10 @@ export function ProofreadStage({
   const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
   const [caseSensitive, setCaseSensitive] = useState(true);
 
-  // Whole-book AI Proofread panel (AI automatically decides when to invoke vision!)
-  const [showBookAiPanel, setShowBookAiPanel] = useState(false);
-  const [bookAiScope, setBookAiScope] = useState<"all" | "suspect" | "range">("all");
-  const [bookAiRange, setBookAiRange] = useState("");
-  const [bookAiStarting, setBookAiStarting] = useState(false);
-  const [bookAiFeedback, setBookAiFeedback] = useState<{ ok: boolean; text: string } | null>(
-    null
-  );
-  const [suggestionScopeTab, setSuggestionScopeTab] = useState<"page" | "book">("page");
-
   const scanCacheRef = useRef<Map<string, string>>(new Map());
 
   const [reviewState, setReviewState] = useState<ReviewState>(project.review_state);
   const [scanning, setScanning] = useState(false);
-  const [aiBusy, setAiBusy] = useState(false);
   const [filterMode, setFilterMode] = useState<"all" | "suspect" | "unreviewed">("all");
   const [hygieneUndo, setHygieneUndo] = useState<string | null>(null);
   const [showHygiene, setShowHygiene] = useState(false);
@@ -240,6 +228,25 @@ export function ProofreadStage({
   }, [project.root, project.source_kind, currentPage, onNotify, refreshReaderPreview]);
 
   useEffect(() => {
+    onActivePageChange?.(currentPage);
+  }, [currentPage, onActivePageChange]);
+
+  // Reload current page text when AI Assistant applies edits externally
+  useEffect(() => {
+    if (reloadNonce === 0) return;
+    api
+      .loadPageData(project.root, currentPage)
+      .then((data) => {
+        setPayload(data);
+        const val = data.text ?? "";
+        setDraftText(val);
+        setDirty(false);
+        void refreshReaderPreview(currentPage, val);
+      })
+      .catch(() => {});
+  }, [reloadNonce, project.root, currentPage, refreshReaderPreview]);
+
+  useEffect(() => {
     return () => {
       void flushSave();
     };
@@ -342,26 +349,9 @@ export function ProofreadStage({
     [reviewState.findings, currentPage]
   );
 
-  const pageSuggestions: Suggestion[] = useMemo(
-    () => reviewState.ai_suggestions?.[String(currentPage)] ?? [],
+  const pageSuggestionCount = useMemo(
+    () => (reviewState.ai_suggestions?.[String(currentPage)] ?? []).length,
     [reviewState.ai_suggestions, currentPage]
-  );
-
-  const allBookSuggestions = useMemo(() => {
-    const entries: { page: number; suggestions: Suggestion[] }[] = [];
-    const map = reviewState.ai_suggestions ?? {};
-    for (const [k, list] of Object.entries(map)) {
-      if (list.length > 0) {
-        entries.push({ page: Number(k), suggestions: list });
-      }
-    }
-    entries.sort((a, b) => a.page - b.page);
-    return entries;
-  }, [reviewState.ai_suggestions]);
-
-  const totalBookSuggestionCount = useMemo(
-    () => allBookSuggestions.reduce((acc, item) => acc + item.suggestions.length, 0),
-    [allBookSuggestions]
   );
 
   const stepSuspect = async (forward: boolean) => {
@@ -375,130 +365,6 @@ export function ProofreadStage({
       target = prevs.length > 0 ? prevs[prevs.length - 1] : list[list.length - 1];
     }
     await navigateToPage(target);
-  };
-
-  const runAiProofread = async (useVision: boolean) => {
-    setAiBusy(true);
-    try {
-      await flushSave();
-      const list = await api.aiProofreadPage(
-        project.root,
-        currentPage,
-        currentFinding?.reasons ?? [],
-        useVision
-      );
-      const nextMap = { ...(reviewState.ai_suggestions ?? {}) };
-      if (list.length === 0) {
-        delete nextMap[String(currentPage)];
-      } else {
-        nextMap[String(currentPage)] = list;
-      }
-      const nextReview = { ...reviewState, ai_suggestions: nextMap };
-      setReviewState(nextReview);
-      onReviewStateChange(nextReview);
-      setSuggestionScopeTab("page");
-      if (list.length === 0) {
-        onNotify("AI 校勘完成，未发现需要修改的错字或异常。");
-      } else {
-        onNotify(`AI 生成 ${list.length} 条带原文锚点的校勘建议，请核对后采纳。`);
-      }
-    } catch (e) {
-      onNotify(String(e), true);
-    } finally {
-      setAiBusy(false);
-    }
-  };
-
-  const startWholeBookAi = async () => {
-    setBookAiStarting(true);
-    setBookAiFeedback({ ok: true, text: "正在初始化 AI 全文校勘与排版修复任务…" });
-    try {
-      await flushSave();
-      const count = await api.startBookAiProofread(
-        project.root,
-        bookAiScope,
-        bookAiScope === "range" ? bookAiRange : null,
-        false
-      );
-      setSuggestionScopeTab("book");
-      const msg = `已启动 AI 全文校勘与排版修复（共 ${count} 页，AI 将自动判断疑难页是否看图复核）。`;
-      setBookAiFeedback({ ok: true, text: msg });
-      onNotify(msg);
-    } catch (e) {
-      const err = String(e);
-      setBookAiFeedback({ ok: false, text: err });
-      onNotify(err, true);
-    } finally {
-      setBookAiStarting(false);
-    }
-  };
-
-  const stopWholeBookAi = async () => {
-    try {
-      await api.pauseBookAiProofread(project.root);
-      onNotify("正在停止 AI 全文校勘，已完成页的建议均已保留。");
-    } catch (e) {
-      onNotify(String(e), true);
-    }
-  };
-
-  const acceptSingleSuggestion = async (pageNum: number, s: Suggestion) => {
-    try {
-      await flushSave();
-      const [, applied, updatedReview] = await api.applyAiSuggestionsBatch(
-        project.root,
-        [[pageNum, s]]
-      );
-      setReviewState(updatedReview);
-      onReviewStateChange(updatedReview);
-      if (applied === 0) {
-        onNotify("原文片段已变动或不再唯一，未能应用该条建议。", true);
-        return;
-      }
-      if (pageNum === currentPage) {
-        const refreshed = await api.loadPageData(project.root, currentPage);
-        setPayload(refreshed);
-        const val = refreshed.text ?? "";
-        setDraftText(val);
-        setDirty(false);
-        void refreshReaderPreview(currentPage, val);
-      }
-      onNotify(`已采纳原第 ${pageNum} 页的 1 条建议。`);
-    } catch (e) {
-      onNotify(String(e), true);
-    }
-  };
-
-  const rejectSingleSuggestion = async (pageNum: number, idx: number) => {
-    const currentList = reviewState.ai_suggestions?.[String(pageNum)] ?? [];
-    const remaining = currentList.filter((_, i) => i !== idx);
-    try {
-      const updated = await api.savePageAiSuggestions(project.root, pageNum, remaining);
-      setReviewState(updated);
-      onReviewStateChange(updated);
-    } catch (e) {
-      onNotify(String(e), true);
-    }
-  };
-
-  const acceptBatchSuggestions = async (items: [number, Suggestion][]) => {
-    if (items.length === 0) return;
-    try {
-      await flushSave();
-      const [pagesChanged, applied, updatedReview] =
-        await api.applyAiSuggestionsBatch(project.root, items);
-      setReviewState(updatedReview);
-      onReviewStateChange(updatedReview);
-      const refreshed = await api.loadPageData(project.root, currentPage);
-      setPayload(refreshed);
-      const val = refreshed.text ?? "";
-      setDraftText(val);
-      setDirty(false);
-      void refreshReaderPreview(currentPage, val);
-      onNotify(`已批量采纳 ${applied} 条建议（共更新 ${pagesChanged} 页）。`);
-    } catch (e) {
-      onNotify(String(e), true);
-    }
   };
 
   const runSearch = async () => {
@@ -707,8 +573,6 @@ figure img, img { max-width: 100%; height: auto; border-radius: 4px; }
     return pages;
   }, [filterMode, pages, reviewState]);
 
-  const bookAiRunning = bookAiProgress !== null && !bookAiProgress.finished;
-
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[#f4f6f2]">
       {/* Top proofreading utility bar */}
@@ -814,125 +678,17 @@ figure img, img { max-width: 100%; height: auto; border-radius: 4px; }
             <Search className="h-3.5 w-3.5" />
             全书查找替换
           </button>
-          <button
-            disabled={aiBusy || !payload?.text}
-            onClick={() => runAiProofread(false)}
-            className="inline-flex items-center gap-1 rounded border border-[#1f5d4b] bg-white px-2.5 py-1 text-[#1f5d4b] hover:bg-[#edf5f1] disabled:opacity-40"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            {aiBusy ? "校勘中…" : "AI 校勘本页"}
-          </button>
-          <button
-            onClick={() => setShowBookAiPanel((s) => !s)}
-            className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-medium text-white ${
-              bookAiRunning
-                ? "bg-[#9e4029] hover:bg-[#823320]"
-                : "bg-[#1f5d4b] hover:bg-[#184b3c]"
-            }`}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            {bookAiRunning
-              ? `AI 全文校勘中 (${bookAiProgress.done}/${bookAiProgress.total})`
-              : `AI 全文校对${totalBookSuggestionCount > 0 ? ` (${totalBookSuggestionCount})` : ""}`}
-          </button>
-          {project.source_kind !== "standalone" && (
+          {pageSuggestionCount > 0 && onOpenAiDrawer && (
             <button
-              disabled={aiBusy || !payload?.text}
-              onClick={() => runAiProofread(true)}
-              className="inline-flex items-center gap-1 rounded border border-[#c6d4cb] bg-white px-2 py-1 text-[#456056] hover:bg-[#edf3ee] disabled:opacity-40"
-              title="将本页扫描图和识别稿一起发给多模态模型复核"
+              onClick={onOpenAiDrawer}
+              className="inline-flex items-center gap-1 rounded border border-[#246f5a] bg-[#e3f2eb] px-2.5 py-1 font-medium text-[#1c5e4b] hover:bg-[#d6ebdf]"
             >
-              <Eye className="h-3.5 w-3.5" />
-              看图复核
+              <Sparkles className="h-3.5 w-3.5" />
+              本页待审 AI 建议 ({pageSuggestionCount})
             </button>
           )}
         </div>
       </div>
-
-      {/* Whole-book AI Proofreading & Formatting Control Bar */}
-      {showBookAiPanel && (
-        <div className="space-y-2 border-b border-[#c5d7cc] bg-[#ecf5f0] px-4 py-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="font-semibold text-[#173c30]">
-              AI 全文校勘与排版修复
-            </span>
-            <Select
-              disabled={bookAiRunning || bookAiStarting}
-              value={bookAiScope}
-              onChange={(v) => setBookAiScope(v as typeof bookAiScope)}
-              options={[
-                { value: "all", label: `全部已识别页 (${pages.length} 页)` },
-                { value: "suspect", label: `仅静态质检疑页 (${reviewState.findings.length} 页)` },
-                { value: "range", label: "自定义页码范围" },
-              ]}
-            />
-            {bookAiScope === "range" && (
-              <input
-                disabled={bookAiRunning || bookAiStarting}
-                value={bookAiRange}
-                onChange={(e) => setBookAiRange(e.target.value)}
-                placeholder="如 1-20, 35"
-                className="w-36 rounded-md border border-[#bfd0c5] bg-white px-2 py-1"
-              />
-            )}
-            <span className="rounded-full bg-white/80 px-2.5 py-0.5 text-[11px] text-[#264d3e]">
-              智能按需看图：AI 自动判读疑难页并调用多模态复核
-            </span>
-            {bookAiRunning ? (
-              <button
-                onClick={stopWholeBookAi}
-                className="inline-flex items-center gap-1 rounded-md bg-[#9e4029] px-3 py-1 font-medium text-white hover:bg-[#823320]"
-              >
-                <Pause className="h-3.5 w-3.5" />
-                停止校勘
-              </button>
-            ) : (
-              <button
-                disabled={bookAiStarting}
-                onClick={() => void startWholeBookAi()}
-                className="inline-flex items-center gap-1 rounded-md bg-[#1f5d4b] px-3 py-1 font-medium text-white hover:bg-[#184b3c] disabled:opacity-50"
-              >
-                <Sparkles className={`h-3.5 w-3.5 ${bookAiStarting ? "animate-spin" : ""}`} />
-                {bookAiStarting ? "正在启动…" : "开始全文校勘"}
-              </button>
-            )}
-          </div>
-
-          {bookAiRunning && bookAiProgress && (
-            <div className="space-y-1">
-              <div className="flex justify-between text-[11px] text-[#264d3e]">
-                <span>{bookAiProgress.message}</span>
-                <span>
-                  {bookAiProgress.done} / {bookAiProgress.total} 页 · 已发现{" "}
-                  {bookAiProgress.suggestions_found} 条建议
-                </span>
-              </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-[#cfe2d7]">
-                <div
-                  className="h-full rounded-full bg-[#1f5d4b] transition-all"
-                  style={{
-                    width: `${Math.round(
-                      (bookAiProgress.done / Math.max(1, bookAiProgress.total)) * 100
-                    )}%`,
-                  }}
-                />
-              </div>
-            </div>
-          )}
-
-          {!bookAiRunning && (bookAiProgress?.error || bookAiFeedback) && (
-            <div
-              className={`rounded-md border px-2.5 py-1.5 text-[11px] ${
-                bookAiProgress?.error || bookAiFeedback?.ok === false
-                  ? "border-[#e6bfb5] bg-[#fdf0ec] text-[#96311c]"
-                  : "border-[#bdd9c8] bg-white text-[#1b5e49]"
-              }`}
-            >
-              {bookAiProgress?.error ?? bookAiProgress?.message ?? bookAiFeedback?.text}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Suspect banner if current page has findings */}
       {currentFinding && (
@@ -1368,175 +1124,6 @@ figure img, img { max-width: 100%; height: auto; border-radius: 4px; }
               </div>
             )}
           </div>
-
-          {/* Grounded AI Proofreading Suggestions Panel (Page + Whole-Book Review Queue) */}
-          {(pageSuggestions.length > 0 || totalBookSuggestionCount > 0) && (
-            <div className="max-h-64 overflow-y-auto border-t border-[#c5d7cc] bg-[#f1f7f3] p-3">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2">
-                  <div className="inline-flex rounded border border-[#bfd0c5] bg-white p-0.5 text-[11px]">
-                    <button
-                      onClick={() => setSuggestionScopeTab("page")}
-                      className={`rounded px-2 py-0.5 ${
-                        suggestionScopeTab === "page"
-                          ? "bg-[#1f5d4b] text-white"
-                          : "text-[#456056]"
-                      }`}
-                    >
-                      本页建议 ({pageSuggestions.length})
-                    </button>
-                    <button
-                      onClick={() => setSuggestionScopeTab("book")}
-                      className={`rounded px-2 py-0.5 ${
-                        suggestionScopeTab === "book"
-                          ? "bg-[#1f5d4b] text-white"
-                          : "text-[#456056]"
-                      }`}
-                    >
-                      全书待审阅 ({totalBookSuggestionCount})
-                    </button>
-                  </div>
-                  <span className="text-[11px] text-[#547063]">
-                    均已核验原文唯一锚点，需确认后才改写校对稿
-                  </span>
-                </div>
-
-                <div className="flex gap-1.5">
-                  {suggestionScopeTab === "page" && pageSuggestions.length > 0 && (
-                    <button
-                      onClick={() =>
-                        void acceptBatchSuggestions(
-                          pageSuggestions.map((s) => [currentPage, s])
-                        )
-                      }
-                      className="rounded bg-[#1f5d4b] px-2.5 py-0.5 text-white hover:bg-[#184b3c]"
-                    >
-                      采纳本页全部
-                    </button>
-                  )}
-                  {suggestionScopeTab === "book" && totalBookSuggestionCount > 0 && (
-                    <button
-                      onClick={() => {
-                        const flat: [number, Suggestion][] = allBookSuggestions.flatMap(
-                          (entry) => entry.suggestions.map((s) => [entry.page, s] as [number, Suggestion])
-                        );
-                        void acceptBatchSuggestions(flat);
-                      }}
-                      className="rounded bg-[#1f5d4b] px-2.5 py-0.5 text-white hover:bg-[#184b3c]"
-                    >
-                      一键采纳全书全部 ({totalBookSuggestionCount})
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {suggestionScopeTab === "page" ? (
-                pageSuggestions.length === 0 ? (
-                  <p className="py-2 text-center text-xs text-[#547063]">
-                    当前页暂无待审阅建议，可切换到「全书待审阅」查看其他页。
-                  </p>
-                ) : (
-                  <div className="space-y-1.5">
-                    {pageSuggestions.map((s, idx) => (
-                      <div
-                        key={`${s.original}-${idx}`}
-                        className="flex items-start justify-between gap-3 rounded-md border border-[#d0dfd6] bg-white p-2 text-xs"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded bg-[#fdebe8] px-1.5 py-0.5 text-[#9e3f27] line-through">
-                              {s.original}
-                            </span>
-                            <span className="text-[#547063]">→</span>
-                            <span className="rounded bg-[#e4f4eb] px-1.5 py-0.5 font-medium text-[#1b5e49]">
-                              {s.replacement}
-                            </span>
-                          </div>
-                          <p className="mt-1 text-[#547063]">{s.reason}</p>
-                        </div>
-                        <div className="flex shrink-0 gap-1">
-                          <button
-                            onClick={() => void acceptSingleSuggestion(currentPage, s)}
-                            className="inline-flex items-center gap-0.5 rounded bg-[#1f5d4b] px-2 py-1 text-white hover:bg-[#184b3c]"
-                          >
-                            <Check className="h-3 w-3" />
-                            采纳
-                          </button>
-                          <button
-                            onClick={() => void rejectSingleSuggestion(currentPage, idx)}
-                            className="rounded border border-[#c6d4cb] px-2 py-1 text-[#547063] hover:bg-[#f2f5f3]"
-                          >
-                            驳回
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )
-              ) : (
-                <div className="space-y-2">
-                  {allBookSuggestions.map((group) => (
-                    <div
-                      key={group.page}
-                      className="rounded-md border border-[#d0dfd6] bg-white p-2 text-xs"
-                    >
-                      <div className="mb-1.5 flex items-center justify-between">
-                        <button
-                          onClick={() => void navigateToPage(group.page)}
-                          className="font-semibold text-[#1f5d4b] hover:underline"
-                        >
-                          原第 {group.page} 页（{group.suggestions.length} 条 · 点击跳转对照原图）
-                        </button>
-                        <button
-                          onClick={() =>
-                            void acceptBatchSuggestions(
-                              group.suggestions.map((s) => [group.page, s])
-                            )
-                          }
-                          className="rounded border border-[#1f5d4b] px-2 py-0.5 text-[11px] text-[#1f5d4b] hover:bg-[#edf5f1]"
-                        >
-                          采纳本页
-                        </button>
-                      </div>
-                      <div className="space-y-1">
-                        {group.suggestions.map((s, idx) => (
-                          <div
-                            key={`${group.page}-${idx}`}
-                            className="flex items-start justify-between gap-2 border-t border-[#eef3ef] pt-1.5"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <span className="rounded bg-[#fdebe8] px-1 text-[#9e3f27] line-through">
-                                {s.original}
-                              </span>{" "}
-                              →{" "}
-                              <span className="rounded bg-[#e4f4eb] px-1 font-medium text-[#1b5e49]">
-                                {s.replacement}
-                              </span>
-                              <span className="ml-2 text-[#547063]">{s.reason}</span>
-                            </div>
-                            <div className="flex shrink-0 gap-1">
-                              <button
-                                onClick={() => void acceptSingleSuggestion(group.page, s)}
-                                className="rounded bg-[#1f5d4b] px-1.5 py-0.5 text-[11px] text-white"
-                              >
-                                采纳
-                              </button>
-                              <button
-                                onClick={() => void rejectSingleSuggestion(group.page, idx)}
-                                className="rounded border border-[#c6d4cb] px-1.5 py-0.5 text-[11px] text-[#547063]"
-                              >
-                                驳回
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
 
           {filterMode !== "all" && filteredPages.length > 0 && (
             <div className="flex items-center gap-1 overflow-x-auto border-t border-[#d5dfd8] bg-[#f2f6f1] px-3 py-1.5 text-[11px]">

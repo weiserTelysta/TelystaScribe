@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   BookOpen,
@@ -8,6 +8,7 @@ import {
   LayoutGrid,
   ScanText,
   Settings,
+  Sparkles,
 } from "lucide-react";
 import { api } from "./lib/api";
 import { loadLocale, saveLocale, t, type Locale } from "./lib/i18n";
@@ -23,7 +24,9 @@ import { OcrStage } from "./components/OcrStage";
 import { ProofreadStage } from "./components/ProofreadStage";
 import { EpubStudioStage } from "./components/EpubStudioStage";
 import { QueueDrawer } from "./components/QueueDrawer";
+import { AiAssistantDrawer } from "./components/AiAssistantDrawer";
 import { SettingsModal } from "./components/SettingsModal";
+import { ToastContainer, type ToastItem } from "./components/ui/Toast";
 
 type Stage = "ocr" | "proofread" | "studio";
 
@@ -33,19 +36,41 @@ export default function App() {
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [stage, setStage] = useState<Stage>("proofread");
   const [jumpPage, setJumpPage] = useState<number | undefined>(undefined);
+  const [activePage, setActivePage] = useState<number>(1);
+  const [dataReloadNonce, setDataReloadNonce] = useState(0);
 
   const [queue, setQueue] = useState<QueueSnapshot | null>(null);
   const [queueOpen, setQueueOpen] = useState(false);
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [locale, setLocale] = useState<Locale>(() => loadLocale());
   const [ocrEvents, setOcrEvents] = useState<Record<string, OcrProgressEvent>>({});
   const [aiBookEvents, setAiBookEvents] = useState<
     Record<string, AiProofreadProgressEvent>
   >({});
-  const [toast, setToast] = useState<{ msg: string; error: boolean } | null>(null);
+  const [statusLog, setStatusLog] = useState<{ msg: string; error: boolean } | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastSeqRef = useRef(1);
+
+  const removeToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
 
   const notify = useCallback((msg: string, isError = false) => {
-    setToast({ msg, error: isError });
+    setStatusLog({ msg, error: isError });
+    const id = toastSeqRef.current++;
+    const kind = isError
+      ? "error"
+      : msg.includes("完成") || msg.includes("已保存") || msg.includes("已存入") || msg.includes("已采纳") || msg.includes("已应用")
+        ? "success"
+        : "info";
+    setToasts((prev) => {
+      const deduped = prev.filter((tItem) => tItem.message !== msg);
+      return [
+        ...deduped.slice(-3),
+        { id, message: msg, kind, durationMs: isError ? 5200 : 3400 },
+      ];
+    });
   }, []);
 
   const refreshLibrary = useCallback(async () => {
@@ -139,6 +164,15 @@ export default function App() {
   };
 
   const activeOcr = project ? ocrEvents[project.root] ?? null : null;
+  const activeBookAi = project ? aiBookEvents[project.root] ?? null : null;
+  const bookAiRunning = activeBookAi !== null && !activeBookAi.finished;
+  const totalAiSuggestions = useMemo(() => {
+    if (!project) return 0;
+    return Object.values(project.review_state.ai_suggestions ?? {}).reduce(
+      (sum, arr) => sum + arr.length,
+      0
+    );
+  }, [project]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#f4f6f2]">
@@ -148,15 +182,11 @@ export default function App() {
           <button
             onClick={() => {
               setProject(null);
+              setAiDrawerOpen(false);
               void refreshLibrary();
             }}
-            className="flex items-center gap-2 text-lg font-bold tracking-tight text-[#173c30] hover:text-[#1f5d4b]"
+            className="flex items-center text-lg font-bold tracking-tight text-[#173c30] hover:text-[#1f5d4b]"
           >
-            <img
-              src="/app-icon.png"
-              alt="TelystaScribe"
-              className="h-7 w-7 rounded-md shadow-2xs"
-            />
             TelystaScribe
           </button>
 
@@ -223,8 +253,28 @@ export default function App() {
           )}
         </div>
 
-        {/* Right Global Controls: Background Queue Capsule + Language + Settings */}
+        {/* Right Global Controls: Unified AI Assistant + Background Queue + Language + Settings */}
         <div className="flex shrink-0 items-center gap-2 text-xs">
+          {project && (
+            <button
+              onClick={() => setAiDrawerOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium transition ${
+                bookAiRunning
+                  ? "border-[#1f5d4b] bg-[#1f5d4b] text-white"
+                  : aiDrawerOpen
+                    ? "border-[#1f5d4b] bg-[#e3f2eb] text-[#173c30]"
+                    : "border-[#b8cec2] bg-white text-[#1f5d4b] hover:bg-[#edf5f1]"
+              }`}
+            >
+              <Sparkles className={`h-3.5 w-3.5 ${bookAiRunning ? "animate-spin" : ""}`} />
+              {bookAiRunning
+                ? `${t(locale, "aiAssistant")} (${activeBookAi.done}/${activeBookAi.total})`
+                : totalAiSuggestions > 0
+                  ? `${t(locale, "aiAssistant")} (${totalAiSuggestions})`
+                  : t(locale, "aiAssistant")}
+            </button>
+          )}
+
           <button
             onClick={() => setQueueOpen(true)}
             className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium ${
@@ -297,7 +347,9 @@ export default function App() {
               <ProofreadStage
                 project={project}
                 initialPage={jumpPage}
-                bookAiProgress={aiBookEvents[project.root] ?? null}
+                reloadNonce={dataReloadNonce}
+                onActivePageChange={setActivePage}
+                onOpenAiDrawer={() => setAiDrawerOpen(true)}
                 onReviewStateChange={(review_state) =>
                   setProject((p) => (p ? { ...p, review_state } : p))
                 }
@@ -308,6 +360,7 @@ export default function App() {
               <EpubStudioStage
                 project={project}
                 active={stage === "studio"}
+                reloadNonce={dataReloadNonce}
                 onJumpToProofread={(page) => {
                   setJumpPage(page);
                   setStage("proofread");
@@ -322,11 +375,37 @@ export default function App() {
 
       {/* Bottom Status Bar */}
       <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[#d5dfd8] bg-[#edf1eb] px-4 text-xs">
-        <span className={toast?.error ? "text-[#932e26]" : "text-[#456056]"}>
-          {toast?.msg ?? t(locale, "ready")}
+        <span className={`truncate ${statusLog?.error ? "text-[#932e26]" : "text-[#456056]"}`}>
+          {statusLog?.msg ?? t(locale, "ready")}
         </span>
-        <span className="text-[#547063]">{t(locale, "footerTagline")}</span>
+        <span className="shrink-0 text-[#547063]">{t(locale, "footerTagline")}</span>
       </footer>
+
+      {/* Unified Non-Blocking AI Assistant Side Drawer */}
+      {project && (
+        <AiAssistantDrawer
+          open={aiDrawerOpen}
+          onClose={() => setAiDrawerOpen(false)}
+          project={project}
+          stage={stage}
+          currentPage={activePage}
+          bookAiProgress={activeBookAi}
+          onReviewStateChange={(review_state) =>
+            setProject((p) => (p ? { ...p, review_state } : p))
+          }
+          onJumpToPage={(page) => {
+            setJumpPage(page);
+            setActivePage(page);
+            setStage("proofread");
+          }}
+          onProjectDataChanged={() => {
+            setDataReloadNonce((n) => n + 1);
+            void refreshCurrentProject();
+          }}
+          onNotify={notify}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      )}
 
       {/* Non-blocking Background Queue Drawer */}
       <QueueDrawer
@@ -345,6 +424,9 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         onNotify={notify}
       />
+
+      {/* Floating Auto-Dismissing Toast Popups */}
+      <ToastContainer toasts={toasts} onRemove={removeToast} />
     </div>
   );
 }

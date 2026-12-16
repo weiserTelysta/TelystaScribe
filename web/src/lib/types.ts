@@ -300,6 +300,13 @@ export interface AiProofreadProgressEvent {
   error: string | null;
 }
 
+export interface PageProofreadResponse {
+  suggestions: Suggestion[];
+  used_vision: boolean;
+  vision_request: string | null;
+  review_state: ReviewState;
+}
+
 export interface ConnectionCheck {
   ok: boolean;
   latency_ms: number;

@@ -8,7 +8,6 @@ import {
   ArrowUp,
   Bold,
   BookOpen,
-  Check,
   Code2,
   Download,
   ExternalLink,
@@ -24,7 +23,6 @@ import {
   Scissors,
   ShieldCheck,
   Sliders,
-  Sparkles,
   SplitSquareVertical,
   Superscript,
   Trash2,
@@ -47,13 +45,13 @@ import type {
   PublishOutput,
   StandaloneChapter,
   StructureConfig,
-  StructureSuggestion,
   TextAlign,
 } from "../lib/types";
 
 interface Props {
   project: ProjectDetail;
   active?: boolean;
+  reloadNonce?: number;
   onJumpToProofread: (page: number) => void;
   onNotify: (msg: string, isError?: boolean) => void;
   onProjectUpdated: () => void;
@@ -75,6 +73,7 @@ const ROLE_OPTIONS: { value: BlockRoleOverride; label: string }[] = [
 export function EpubStudioStage({
   project,
   active = true,
+  reloadNonce = 0,
   onJumpToProofread,
   onNotify,
   onProjectUpdated,
@@ -104,8 +103,6 @@ export function EpubStudioStage({
   const [lastPublish, setLastPublish] = useState<PublishOutput | null>(null);
   const [lastEpubPath, setLastEpubPath] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [aiStructBusy, setAiStructBusy] = useState(false);
-  const [aiStructSuggestions, setAiStructSuggestions] = useState<StructureSuggestion[]>([]);
 
   const saveTimers = useRef<Record<string, number>>({});
   const blockRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
@@ -137,10 +134,10 @@ export function EpubStudioStage({
   }, [project.root]);
 
   useEffect(() => {
-    if (active && studio) {
+    if ((active || reloadNonce > 0) && studio) {
       void loadStudio(chapterIdx);
     }
-  }, [active]);
+  }, [active, reloadNonce]);
 
   useEffect(() => {
     if (!studio) return;
@@ -531,35 +528,6 @@ export function EpubStudioStage({
     }
   };
 
-  const runAiStructure = async () => {
-    setAiStructBusy(true);
-    try {
-      const list = await api.aiSuggestStructure(project.root);
-      setAiStructSuggestions(list);
-      if (list.length === 0) {
-        onNotify("AI 结构分析完成，未发现需要调整的标题或块语义。");
-      } else {
-        onNotify(`AI 生成 ${list.length} 条排版结构建议，可在左侧目录面板审阅采纳。`);
-        setLeftTab("toc");
-      }
-    } catch (e) {
-      onNotify(String(e), true);
-    } finally {
-      setAiStructBusy(false);
-    }
-  };
-
-  const applyStructureSuggestion = async (s: StructureSuggestion, idx: number) => {
-    await updateBlockOverride(s.block_key, {
-      role: s.role,
-      align: s.align ?? undefined,
-      no_indent: s.no_indent ?? false,
-      page_break_before: s.page_break_before ?? false,
-      split_chapter_before: s.split_chapter_before,
-    });
-    setAiStructSuggestions((prev) => prev.filter((_, i) => i !== idx));
-  };
-
   // Standalone chapter helpers
   const updateStandaloneList = async (chapters: StandaloneChapter[]) => {
     if (!studio) return;
@@ -664,14 +632,6 @@ window.addEventListener("message", function(ev) {
           <span className="rounded bg-[#e6f1ec] px-2 py-0.5 text-[#1f5d4b]">
             {preview?.toc.length ?? 0} 章
           </span>
-          <button
-            disabled={aiStructBusy}
-            onClick={runAiStructure}
-            className="inline-flex items-center gap-1 rounded border border-[#1f5d4b] bg-white px-2 py-1 text-[#1f5d4b] hover:bg-[#edf5f1] disabled:opacity-40"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            {aiStructBusy ? "AI 分析中…" : "AI 结构建议"}
-          </button>
           <button
             disabled={preflightBusy}
             onClick={runPreflight}
@@ -810,40 +770,6 @@ window.addEventListener("message", function(ev) {
           <div className="flex-1 overflow-y-auto p-2.5 text-xs">
             {leftTab === "toc" && (
               <div className="space-y-2">
-                {aiStructSuggestions.length > 0 && (
-                  <div className="rounded-md border border-[#b9d6c6] bg-[#eef7f2] p-2">
-                    <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-[#173c30]">
-                      <span>AI 建议 ({aiStructSuggestions.length})</span>
-                      <button
-                        onClick={() => setAiStructSuggestions([])}
-                        className="font-normal text-[#547063]"
-                      >
-                        清空
-                      </button>
-                    </div>
-                    <div className="space-y-1">
-                      {aiStructSuggestions.map((s, idx) => (
-                        <div
-                          key={`${s.block_key}-${idx}`}
-                          className="rounded bg-white p-1.5 text-[11px]"
-                        >
-                          <div className="font-medium text-[#173c30]">
-                            {s.block_key} → {s.role}
-                          </div>
-                          <div className="text-[#547063]">{s.reason}</div>
-                          <button
-                            onClick={() => applyStructureSuggestion(s, idx)}
-                            className="mt-1 inline-flex items-center gap-0.5 rounded bg-[#1f5d4b] px-1.5 py-0.5 text-[10px] text-white"
-                          >
-                            <Check className="h-2.5 w-2.5" />
-                            采纳
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
                 {project.source_kind === "standalone" && (
                   <button
                     onClick={addStandaloneChapter}

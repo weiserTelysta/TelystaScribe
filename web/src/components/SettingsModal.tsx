@@ -4,6 +4,8 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   DownloadCloud,
   KeyRound,
   Plus,
@@ -42,15 +44,12 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
   const [savingKeyId, setSavingKeyId] = useState<string | null>(null);
   const [checks, setChecks] = useState<Record<string, ConnectionCheck>>({});
   const [testingId, setTestingId] = useState<string | null>(null);
-  const [modalNotice, setModalNotice] = useState<{ ok: boolean; text: string } | null>(
-    null
-  );
+  const [showAdvancedRouting, setShowAdvancedRouting] = useState(false);
 
   const [updateStatus, setUpdateStatus] = useState<string>("尚未检查更新");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   const showNotice = (text: string, ok = true) => {
-    setModalNotice({ ok, text });
     onNotify(text, !ok);
   };
 
@@ -66,7 +65,6 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
 
   useEffect(() => {
     if (openModal) {
-      setModalNotice(null);
       void load();
     }
   }, [openModal]);
@@ -108,9 +106,15 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
     };
     const nextProviders = [...snapshot.providers.map((x) => x.config), nextProvider];
     const nextRoles = { ...snapshot.roles };
-    // Auto-bind proofread if empty so user doesn't have to hunt for it
+    // Auto-bind proofread & structure if empty so adding a provider works immediately
     if (!nextRoles.proofread && nextProvider.default_model) {
       nextRoles.proofread = {
+        provider_id: nextProvider.id,
+        model: nextProvider.default_model,
+      };
+    }
+    if (!nextRoles.structure && nextProvider.default_model) {
+      nextRoles.structure = {
         provider_id: nextProvider.id,
         model: nextProvider.default_model,
       };
@@ -168,8 +172,24 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
         ...prev,
         [providerId]: { ok: true, text: "API Key 已加密存入系统凭据库。" },
       }));
+      // Auto-bind proofread & structure roles if still unset so user can immediately start proofreading
+      const prov = snapshot.providers.find((p) => p.config.id === providerId)?.config;
+      if (prov && prov.default_model && (!snapshot.roles.proofread || !snapshot.roles.structure)) {
+        const nextRoles = {
+          ...snapshot.roles,
+          proofread: snapshot.roles.proofread ?? {
+            provider_id: prov.id,
+            model: prov.default_model,
+          },
+          structure: snapshot.roles.structure ?? {
+            provider_id: prov.id,
+            model: prov.default_model,
+          },
+        };
+        await api.saveAiConfig(buildConfig({ roles: nextRoles }));
+      }
       await load();
-      showNotice("API Key 已加密存入系统凭据库。");
+      showNotice("API Key 已加密存入系统凭据库，可直接开始 AI 校勘。");
     } catch (e) {
       const err = String(e);
       setKeyStatus((prev) => ({
@@ -257,27 +277,6 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
             <X className="h-4 w-4" />
           </button>
         </div>
-
-        {/* Inline modal feedback banner (always visible inside the modal) */}
-        {modalNotice && (
-          <div
-            className={`flex items-center gap-2 border-b px-5 py-2 text-xs ${
-              modalNotice.ok
-                ? "border-[#c3dfd0] bg-[#e8f5ee] text-[#185945]"
-                : "border-[#e8c6be] bg-[#fceee9] text-[#9a3520]"
-            }`}
-          >
-            {modalNotice.ok ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-            ) : (
-              <AlertCircle className="h-4 w-4 shrink-0" />
-            )}
-            <span className="flex-1">{modalNotice.text}</span>
-            <button onClick={() => setModalNotice(null)} className="opacity-70 hover:opacity-100">
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
 
         <div className="flex-1 space-y-5 overflow-y-auto p-5 text-xs">
           {/* 1. Selectable OCR Engine */}
@@ -607,52 +606,71 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
             )}
           </section>
 
-          {/* 3. Task-Role Model Routing */}
+          {/* 3. Optional Per-Task Model Routing (collapsible; default auto-uses first provider) */}
           <section className="rounded-lg border border-[#d5dfd8] bg-white p-4">
-            <div className="mb-3 font-semibold text-[#173c30]">
-              3. 按任务角色绑定模型（审阅式辅助，绝不静默改稿）
-            </div>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              {(
-                [
-                  ["proofread", "文本校勘建议 (Proofread)"],
-                  ["structure", "结构排版建议 (Structure)"],
-                  ["vision", "破损疑页看图复核 (Vision)"],
-                ] as const
-              ).map(([role, label]) => {
-                const current = snapshot.roles[role];
-                return (
-                  <div
-                    key={role}
-                    className="space-y-1.5 rounded border border-[#dce6df] bg-[#fafbf9] p-2.5"
-                  >
-                    <div className="font-medium text-[#173c30]">{label}</div>
-                    <Select
-                      value={current?.provider_id ?? ""}
-                      onChange={(v) => void updateRole(role, v)}
-                      className="w-full"
-                      options={[
-                        { value: "", label: "未绑定" },
-                        ...snapshot.providers.map((p) => ({
-                          value: p.config.id,
-                          label: p.config.name,
-                        })),
-                      ]}
-                    />
-                    {current && (
-                      <input
-                        value={current.model}
-                        onChange={(e) =>
-                          updateRole(role, current.provider_id, e.target.value)
-                        }
-                        placeholder="模型名"
-                        className="w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
+            <button
+              type="button"
+              onClick={() => setShowAdvancedRouting((s) => !s)}
+              className="flex w-full items-center justify-between text-left"
+            >
+              <div>
+                <div className="font-semibold text-[#173c30]">
+                  3. 高级：按任务拆分模型与多模态看图模型（可选）
+                </div>
+                <p className="mt-0.5 text-[11px] text-[#547063]">
+                  默认自动使用上方已配置的首个 AI 服务商；仅在需要单独指定多模态看图模型（AI 请求查看原图时调用）时设置。
+                </p>
+              </div>
+              {showAdvancedRouting ? (
+                <ChevronDown className="h-4 w-4 shrink-0 text-[#547063]" />
+              ) : (
+                <ChevronRight className="h-4 w-4 shrink-0 text-[#547063]" />
+              )}
+            </button>
+
+            {showAdvancedRouting && (
+              <div className="mt-3 grid grid-cols-1 gap-3 border-t border-[#e5ede8] pt-3 md:grid-cols-3">
+                {(
+                  [
+                    ["proofread", "文本校勘与排版修复", "自动使用默认服务商"],
+                    ["structure", "EPUB 结构分析", "自动使用默认服务商"],
+                    ["vision", "多模态看图复核（可选）", "未绑定（AI 请求看图时标入疑页）"],
+                  ] as const
+                ).map(([role, label, emptyLabel]) => {
+                  const current = snapshot.roles[role];
+                  return (
+                    <div
+                      key={role}
+                      className="space-y-1.5 rounded border border-[#dce6df] bg-[#fafbf9] p-2.5"
+                    >
+                      <div className="font-medium text-[#173c30]">{label}</div>
+                      <Select
+                        value={current?.provider_id ?? ""}
+                        onChange={(v) => void updateRole(role, v)}
+                        className="w-full"
+                        options={[
+                          { value: "", label: emptyLabel },
+                          ...snapshot.providers.map((p) => ({
+                            value: p.config.id,
+                            label: p.config.name,
+                          })),
+                        ]}
                       />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                      {current && (
+                        <input
+                          value={current.model}
+                          onChange={(e) =>
+                            updateRole(role, current.provider_id, e.target.value)
+                          }
+                          placeholder="模型名"
+                          className="w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           {/* 4. Remote Auto-Update */}
