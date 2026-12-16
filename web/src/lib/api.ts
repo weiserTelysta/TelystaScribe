@@ -11,6 +11,7 @@ import type {
   ConnectionCheck,
   Direction,
   PagePayload,
+  PreflightReport,
   ProjectDetail,
   ProjectSummary,
   ProviderConfig,
@@ -129,10 +130,28 @@ export const api = {
     blockIndex: number,
     separator: string
   ) => invoke<void>("merge_block_with_next", { root, page, blockIndex, separator }),
+  mergeBlockRange: (
+    root: string,
+    page: number,
+    startIndex: number,
+    endIndex: number,
+    separator: string
+  ) =>
+    invoke<void>("merge_block_range", {
+      root,
+      page,
+      startIndex,
+      endIndex,
+      separator,
+    }),
+  splitBlock: (root: string, page: number, blockIndex: number, charOffset: number) =>
+    invoke<void>("split_block", { root, page, blockIndex, charOffset }),
   insertBlockAfter: (root: string, page: number, blockIndex: number, text: string) =>
     invoke<void>("insert_block_after", { root, page, blockIndex, text }),
   deleteBlock: (root: string, page: number, blockIndex: number) =>
     invoke<void>("delete_block", { root, page, blockIndex }),
+  runEpubPreflight: (root: string) =>
+    invoke<PreflightReport>("run_epub_preflight", { root }),
   saveStandaloneChapters: (root: string, chapters: StandaloneChapter[]) =>
     invoke<StructureConfig>("save_standalone_chapters", { root, chapters }),
 

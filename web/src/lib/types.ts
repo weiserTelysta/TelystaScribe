@@ -166,6 +166,21 @@ export interface BookStudioState {
   blocks: BlockSummary[];
 }
 
+export interface PreflightIssue {
+  severity: "error" | "warning" | "info" | string;
+  category: string;
+  message: string;
+  chapter_index: number | null;
+  page: number | null;
+  block_key: string | null;
+}
+
+export interface PreflightReport {
+  chapters: number;
+  pages: number;
+  issues: PreflightIssue[];
+}
+
 export interface CompiledPreview {
   chapter_index: number;
   title: string;

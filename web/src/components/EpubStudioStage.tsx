@@ -22,10 +22,13 @@ import {
   Plus,
   RefreshCw,
   Scissors,
+  ShieldCheck,
   Sliders,
   Sparkles,
+  SplitSquareVertical,
   Superscript,
   Trash2,
+  Undo2,
   X,
 } from "lucide-react";
 import { api } from "../lib/api";
@@ -38,6 +41,7 @@ import type {
   BookStudioState,
   CompiledPreview,
   Direction,
+  PreflightReport,
   ProjectDetail,
   PublishOutput,
   StandaloneChapter,
@@ -75,13 +79,17 @@ export function EpubStudioStage({
   const [studio, setStudio] = useState<BookStudioState | null>(null);
   const [preview, setPreview] = useState<CompiledPreview | null>(null);
   const [chapterIdx, setChapterIdx] = useState(0);
-  const [leftTab, setLeftTab] = useState<"toc" | "meta" | "css">("toc");
+  const [leftTab, setLeftTab] = useState<"toc" | "meta" | "css" | "preflight">("toc");
   const [previewVertical, setPreviewVertical] = useState(project.view.vertical);
   const [readerTheme, setReaderTheme] = useState<"paper" | "sepia" | "dark">("paper");
   const [readerFontScale, setReaderFontScale] = useState(100);
   const [showXhtmlSource, setShowXhtmlSource] = useState(false);
 
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [multiSelected, setMultiSelected] = useState<string[]>([]);
+  const [undoStack, setUndoStack] = useState<StructureConfig[]>([]);
+  const [preflight, setPreflight] = useState<PreflightReport | null>(null);
+  const [preflightBusy, setPreflightBusy] = useState(false);
   const [blockDrafts, setBlockDrafts] = useState<Record<string, string>>({});
   const [dirtyKeys, setDirtyKeys] = useState<Record<string, boolean>>({});
   const [savingBlock, setSavingBlock] = useState(false);
@@ -98,6 +106,7 @@ export function EpubStudioStage({
 
   const saveTimers = useRef<Record<string, number>>({});
   const blockRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const loadStudio = useCallback(
     async (targetChapter?: number) => {
@@ -177,7 +186,18 @@ export function EpubStudioStage({
     ) {
       setSelectedKey(currentChapterBlocks[0].key);
     }
+    setMultiSelected([]);
   }, [currentChapterBlocks, selectedKey]);
+
+  // 2-way sync: selecting a block in Center Editor highlights & scrolls it in Right Reader Preview
+  useEffect(() => {
+    if (selectedKey && previewIframeRef.current?.contentWindow) {
+      previewIframeRef.current.contentWindow.postMessage(
+        { type: "ts-focus-block", blockKey: selectedKey },
+        "*"
+      );
+    }
+  }, [selectedKey]);
 
   const flushBlockText = async (block: BlockSummary, textValue: string) => {
     if (saveTimers.current[block.key]) {
@@ -236,8 +256,11 @@ export function EpubStudioStage({
     }
   };
 
-  const saveStructure = async (next: StructureConfig) => {
+  const saveStructure = async (next: StructureConfig, recordUndo = true) => {
     if (!studio) return;
+    if (recordUndo) {
+      setUndoStack((prev) => [...prev.slice(-19), studio.structure]);
+    }
     setStudio({ ...studio, structure: next });
     try {
       await api.saveStructureConfig(project.root, next);
@@ -245,6 +268,120 @@ export function EpubStudioStage({
     } catch (e) {
       onNotify(String(e), true);
     }
+  };
+
+  const undoStructure = async () => {
+    if (undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndoStack((stack) => stack.slice(0, -1));
+    await saveStructure(prev, false);
+    onNotify("已撤销上一步排版调整。");
+  };
+
+  const batchUpdateOverrides = async (patch: Partial<BlockOverride>) => {
+    if (!studio || multiSelected.length === 0) return;
+    const nextOverrides = { ...studio.structure.block_overrides };
+    for (const key of multiSelected) {
+      const prev = nextOverrides[key] ?? {
+        role: "auto",
+        align: null,
+        no_indent: false,
+        page_break_before: false,
+        split_chapter_before: false,
+        merge_with_previous_chapter: false,
+        custom_title: null,
+      };
+      nextOverrides[key] = { ...prev, ...patch };
+    }
+    await saveStructure({ ...studio.structure, block_overrides: nextOverrides });
+    onNotify(`已对选中的 ${multiSelected.length} 个段落应用批量排版。`);
+  };
+
+  const batchMergeSelected = async () => {
+    if (multiSelected.length < 2) return;
+    const chosen = currentChapterBlocks
+      .filter((b) => multiSelected.includes(b.key))
+      .sort((a, b) => a.page - b.page || a.block_index - b.block_index);
+    const firstPage = chosen[0]?.page;
+    if (!chosen.every((b) => b.page === firstPage)) {
+      onNotify("批量合并仅支持同一原页内的连续段落。", true);
+      return;
+    }
+    for (let i = 1; i < chosen.length; i++) {
+      if (chosen[i].block_index !== chosen[i - 1].block_index + 1) {
+        onNotify("批量合并要求所选段落连续相邻。", true);
+        return;
+      }
+    }
+    try {
+      await api.mergeBlockRange(
+        project.root,
+        firstPage,
+        chosen[0].block_index,
+        chosen[chosen.length - 1].block_index,
+        "\n"
+      );
+      setBlockDrafts({});
+      setDirtyKeys({});
+      setMultiSelected([]);
+      await loadStudio(chapterIdx);
+      onNotify(`已合并 ${chosen.length} 个连续段落。`);
+    } catch (e) {
+      onNotify(String(e), true);
+    }
+  };
+
+  const splitAtCursor = async (block: BlockSummary) => {
+    const el = blockRefs.current[block.key];
+    const current = blockDrafts[block.key] ?? block.text;
+    const pos = el?.selectionStart ?? Math.floor(current.length / 2);
+    try {
+      if (dirtyKeys[block.key]) {
+        await flushBlockText(block, current);
+      }
+      await api.splitBlock(project.root, block.page, block.block_index, pos);
+      setBlockDrafts({});
+      setDirtyKeys({});
+      await loadStudio(chapterIdx);
+      setSelectedKey(`${block.page}:${block.block_index + 1}`);
+      onNotify("已在光标处拆分为两段。");
+    } catch (e) {
+      onNotify(String(e), true);
+    }
+  };
+
+  const runPreflight = async () => {
+    setPreflightBusy(true);
+    setLeftTab("preflight");
+    try {
+      const report = await api.runEpubPreflight(project.root);
+      setPreflight(report);
+      onNotify(
+        report.issues.length === 0
+          ? "EPUB 出版体检通过，未发现问题。"
+          : `EPUB 体检完成：共 ${report.issues.length} 条检查项。`
+      );
+    } catch (e) {
+      onNotify(String(e), true);
+    } finally {
+      setPreflightBusy(false);
+    }
+  };
+
+  const toggleBlockCheck = (key: string, shiftKey: boolean) => {
+    if (shiftKey && selectedKey) {
+      const a = currentChapterBlocks.findIndex((b) => b.key === selectedKey);
+      const b = currentChapterBlocks.findIndex((b) => b.key === key);
+      if (a >= 0 && b >= 0) {
+        const [lo, hi] = a < b ? [a, b] : [b, a];
+        const range = currentChapterBlocks.slice(lo, hi + 1).map((x) => x.key);
+        setMultiSelected((prev) => Array.from(new Set([...prev, ...range])));
+        return;
+      }
+    }
+    setMultiSelected((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
   };
 
   const updateBlockOverride = async (key: string, patch: Partial<BlockOverride>) => {
@@ -481,6 +618,14 @@ document.addEventListener("click", function(e) {
     page: Number(el.getAttribute("data-page"))
   }, "*");
 });
+window.addEventListener("message", function(ev) {
+  if (!ev.data || ev.data.type !== "ts-focus-block") return;
+  var target = document.querySelector('.ts-block[data-block-key="' + ev.data.blockKey + '"]');
+  if (!target) return;
+  document.querySelectorAll(".ts-selected").forEach(function(n){ n.classList.remove("ts-selected"); });
+  target.classList.add("ts-selected");
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
+});
 </script>
 </body>
 </html>`;
@@ -515,6 +660,24 @@ document.addEventListener("click", function(e) {
             <Sparkles className="h-3.5 w-3.5" />
             {aiStructBusy ? "AI 分析中…" : "AI 结构建议"}
           </button>
+          <button
+            disabled={preflightBusy}
+            onClick={runPreflight}
+            className="inline-flex items-center gap-1 rounded border border-[#c6d4cb] bg-white px-2 py-1 text-[#173c30] hover:bg-[#edf3ee]"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-[#1f5d4b]" />
+            {preflightBusy ? "体检中…" : "出版体检"}
+          </button>
+          {undoStack.length > 0 && (
+            <button
+              onClick={undoStructure}
+              className="inline-flex items-center gap-1 rounded border border-[#c6d4cb] bg-white px-2 py-1 text-[#456056] hover:bg-[#edf3ee]"
+              title="撤销上一步排版结构修改"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+              撤销 ({undoStack.length})
+            </button>
+          )}
           <span className="text-[#547063]">
             {savingBlock ? "正在保存并刷新预览…" : "所见即所得 · 修改自动落盘"}
           </span>
@@ -606,11 +769,12 @@ document.addEventListener("click", function(e) {
       <div className="flex flex-1 overflow-hidden">
         {/* PANE 1 (Left, 240px): TOC + Metadata/Style + CSS */}
         <aside className="flex w-60 shrink-0 flex-col border-r border-[#d5dfd8] bg-[#fafbf8]">
-          <div className="grid grid-cols-3 border-b border-[#d5dfd8] bg-[#f2f6f1] text-[11px]">
+          <div className="grid grid-cols-4 border-b border-[#d5dfd8] bg-[#f2f6f1] text-[11px]">
             {[
               { id: "toc", label: "目录", icon: ListTree },
-              { id: "meta", label: "书目样式", icon: Sliders },
+              { id: "meta", label: "书目", icon: Sliders },
               { id: "css", label: "CSS", icon: Code2 },
+              { id: "preflight", label: "体检", icon: ShieldCheck },
             ].map((tab) => {
               const Icon = tab.icon;
               const active = leftTab === tab.id;
@@ -915,6 +1079,56 @@ document.addEventListener("click", function(e) {
                 </button>
               </div>
             )}
+
+            {leftTab === "preflight" && (
+              <div className="space-y-2.5">
+                <button
+                  disabled={preflightBusy}
+                  onClick={runPreflight}
+                  className="flex w-full items-center justify-center gap-1 rounded bg-[#1f5d4b] py-1.5 font-medium text-white hover:bg-[#184b3c]"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  {preflightBusy ? "正在体检…" : "重新运行 EPUB 体检"}
+                </button>
+                {!preflight ? (
+                  <p className="py-4 text-center text-[11px] text-[#547063]">
+                    点击上方按钮检查封面、书目、空章、断图、编码及超长未分章问题。
+                  </p>
+                ) : preflight.issues.length === 0 ? (
+                  <div className="rounded-md border border-[#b9d6c6] bg-[#eaf6ef] p-3 text-center text-[#185945]">
+                    全部检查项通过（{preflight.chapters} 章 · {preflight.pages} 页）
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {preflight.issues.map((item, idx) => (
+                      <div
+                        key={idx}
+                        onClick={() => {
+                          if (item.chapter_index !== null) {
+                            setChapterIdx(item.chapter_index);
+                            if (item.block_key) setSelectedKey(item.block_key);
+                          } else if (item.category === "元数据" || item.category === "封面") {
+                            setLeftTab("meta");
+                          }
+                        }}
+                        className={`cursor-pointer rounded border p-2 text-[11px] transition hover:shadow-xs ${
+                          item.severity === "error"
+                            ? "border-[#e7bfb5] bg-[#fdf1ee] text-[#94311c]"
+                            : item.severity === "warning"
+                              ? "border-[#e6d5ab] bg-[#fbf6e7] text-[#755017]"
+                              : "border-[#cfdcd5] bg-white text-[#456056]"
+                        }`}
+                      >
+                        <div className="font-semibold">
+                          [{item.category}] {item.severity.toUpperCase()}
+                        </div>
+                        <div className="mt-0.5">{item.message}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </aside>
 
@@ -1050,6 +1264,14 @@ document.addEventListener("click", function(e) {
 
                 {/* Structural actions */}
                 <button
+                  title="在光标位置将本段拆分为两段 (⌘/Ctrl + Enter)"
+                  onClick={() => void splitAtCursor(selectedBlock)}
+                  className="inline-flex items-center gap-0.5 rounded border border-[#c6d4cb] bg-white px-1.5 py-0.5 text-[11px] text-[#173c30] hover:bg-[#edf3ee]"
+                >
+                  <SplitSquareVertical className="h-3 w-3" />
+                  光标拆段
+                </button>
+                <button
                   title="与本页下一段落合并"
                   onClick={() => void mergeWithNext(selectedBlock)}
                   className="inline-flex items-center gap-0.5 rounded border border-[#c6d4cb] bg-white px-1.5 py-0.5 text-[11px] text-[#173c30] hover:bg-[#edf3ee]"
@@ -1088,11 +1310,69 @@ document.addEventListener("click", function(e) {
             )}
           </div>
 
+          {/* Multi-Select Batch Formatting Bar */}
+          {multiSelected.length >= 2 && (
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-[#b9d6c6] bg-[#e6f3ec] px-3 py-1.5 text-xs">
+              <span className="font-semibold text-[#173c30]">
+                批量排版（已选 {multiSelected.length} 块）
+              </span>
+              <button
+                onClick={() => void batchUpdateOverrides({ align: "center", no_indent: true })}
+                className="rounded bg-white px-2 py-0.5 text-[#173c30] shadow-2xs hover:bg-[#f2f8f5]"
+              >
+                统一居中
+              </button>
+              <button
+                onClick={() => void batchUpdateOverrides({ align: "left" })}
+                className="rounded bg-white px-2 py-0.5 text-[#173c30] shadow-2xs hover:bg-[#f2f8f5]"
+              >
+                左对齐
+              </button>
+              <button
+                onClick={() => void batchUpdateOverrides({ no_indent: true })}
+                className="rounded bg-white px-2 py-0.5 text-[#173c30] shadow-2xs hover:bg-[#f2f8f5]"
+              >
+                取消缩进
+              </button>
+              <button
+                onClick={() => void batchUpdateOverrides({ role: "quote" })}
+                className="rounded bg-white px-2 py-0.5 text-[#173c30] shadow-2xs hover:bg-[#f2f8f5]"
+              >
+                设为引文
+              </button>
+              <button
+                onClick={() => void batchUpdateOverrides({ role: "note" })}
+                className="rounded bg-white px-2 py-0.5 text-[#173c30] shadow-2xs hover:bg-[#f2f8f5]"
+              >
+                设为注文
+              </button>
+              <button
+                onClick={() => void batchUpdateOverrides({ role: "ignore" })}
+                className="rounded bg-white px-2 py-0.5 text-[#9e3f27] shadow-2xs hover:bg-[#fdf2ef]"
+              >
+                批量隐藏
+              </button>
+              <button
+                onClick={() => void batchMergeSelected()}
+                className="rounded bg-[#1f5d4b] px-2 py-0.5 font-medium text-white hover:bg-[#184b3c]"
+              >
+                合并为一段
+              </button>
+              <button
+                onClick={() => setMultiSelected([])}
+                className="ml-auto text-[#456056] hover:underline"
+              >
+                取消多选
+              </button>
+            </div>
+          )}
+
           {/* Directly Editable Chapter Blocks Canvas */}
           <div className="flex-1 space-y-2 overflow-y-auto p-3">
             {currentChapterBlocks.map((b) => {
               const ov = studio.structure.block_overrides[b.key];
               const isSelected = selectedBlock?.key === b.key;
+              const isChecked = multiSelected.includes(b.key);
               const value = blockDrafts[b.key] ?? b.text;
               const isDirty = dirtyKeys[b.key];
               const rows = Math.max(
@@ -1105,13 +1385,26 @@ document.addEventListener("click", function(e) {
                   key={b.key}
                   onClick={() => setSelectedKey(b.key)}
                   className={`rounded-lg border transition ${
-                    isSelected
-                      ? "border-[#1f5d4b] bg-white shadow-xs ring-1 ring-[#1f5d4b]/20"
-                      : "border-[#dce6df] bg-white/85 hover:border-[#b9cbc0]"
+                    isChecked
+                      ? "border-[#246f5a] bg-[#f2f9f5]"
+                      : isSelected
+                        ? "border-[#1f5d4b] bg-white shadow-xs ring-1 ring-[#1f5d4b]/20"
+                        : "border-[#dce6df] bg-white/85 hover:border-[#b9cbc0]"
                   }`}
                 >
                   <div className="flex items-center justify-between border-b border-[#edf2ee] px-2.5 py-1 text-[10px] text-[#547063]">
                     <div className="flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleBlockCheck(b.key, e.shiftKey);
+                        }}
+                        onChange={() => {}}
+                        title="勾选以批量排版（按住 Shift 可连选）"
+                        className="h-3 w-3 accent-[#1f5d4b]"
+                      />
                       <span className="font-mono font-medium text-[#1f5d4b]">
                         P{b.page}·#{b.block_index + 1}
                       </span>
@@ -1159,6 +1452,12 @@ document.addEventListener("click", function(e) {
                     value={value}
                     onFocus={() => setSelectedKey(b.key)}
                     onChange={(e) => handleBlockEdit(b, e.target.value)}
+                    onKeyDown={(e) => {
+                      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                        e.preventDefault();
+                        void splitAtCursor(b);
+                      }
+                    }}
                     onBlur={() => {
                       if (dirtyKeys[b.key]) {
                         void flushBlockText(b, blockDrafts[b.key] ?? b.text);
@@ -1259,6 +1558,7 @@ document.addEventListener("click", function(e) {
             <div className="flex-1 overflow-hidden p-3">
               <div className="flex h-full flex-col overflow-hidden rounded-xl border border-[#c6d4cb] bg-white shadow-md">
                 <iframe
+                  ref={previewIframeRef}
                   title="EPUB 阅读器预览"
                   sandbox="allow-scripts"
                   srcDoc={previewDoc}

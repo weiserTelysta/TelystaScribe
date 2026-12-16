@@ -15,6 +15,7 @@ import {
   RotateCcw,
   Search,
   Sparkles,
+  Wand2,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -103,6 +104,16 @@ export function ProofreadStage({
   const [scanning, setScanning] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [filterMode, setFilterMode] = useState<"all" | "suspect" | "unreviewed">("all");
+  const [hygieneUndo, setHygieneUndo] = useState<string | null>(null);
+  const [showHygiene, setShowHygiene] = useState(false);
+  const scanScrollRef = useRef<HTMLDivElement>(null);
+  const panState = useRef<{ active: boolean; x: number; y: number; sl: number; st: number }>({
+    active: false,
+    x: 0,
+    y: 0,
+    sl: 0,
+    st: 0,
+  });
 
   const saveTimerRef = useRef<number | null>(null);
   const previewTimerRef = useRef<number | null>(null);
@@ -513,6 +524,65 @@ export function ProofreadStage({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [pageIdx, navigateToIndex, flushSave, payload]);
 
+  const runHygiene = (
+    mode: "cjk_spaces" | "fullwidth_punct" | "unwrap_lines" | "curly_quotes" | "corner_quotes"
+  ) => {
+    setHygieneUndo(draftText);
+    let next = draftText;
+    if (mode === "cjk_spaces") {
+      // Remove stray spaces between CJK characters (common OCR artifact)
+      next = next.replace(/([\u3400-\u9fff])[ \t]+([\u3400-\u9fff])/g, "$1$2");
+      next = next.replace(/([\u3400-\u9fff])[ \t]+([\u3400-\u9fff])/g, "$1$2");
+    } else if (mode === "fullwidth_punct") {
+      next = next
+        .replace(/([\u3400-\u9fff]),/g, "$1，")
+        .replace(/([\u3400-\u9fff]);/g, "$1；")
+        .replace(/([\u3400-\u9fff]):/g, "$1：")
+        .replace(/([\u3400-\u9fff])\?/g, "$1？")
+        .replace(/([\u3400-\u9fff])!/g, "$1！");
+    } else if (mode === "unwrap_lines") {
+      // Merge single newlines inside normal prose paragraphs while keeping blank lines, headings, and HTML intact
+      next = next
+        .split("\n\n")
+        .map((block) => {
+          const trimmed = block.trim();
+          if (
+            trimmed.startsWith("#") ||
+            trimmed.startsWith("<") ||
+            trimmed.startsWith(">") ||
+            trimmed.startsWith("-") ||
+            trimmed.startsWith("*") ||
+            trimmed.includes("![")
+          ) {
+            return block;
+          }
+          return block.replace(/([^\n])\n([^\n])/g, "$1$2");
+        })
+        .join("\n\n");
+    } else if (mode === "curly_quotes") {
+      let open = true;
+      next = next.replace(/"/g, () => {
+        const ch = open ? "“" : "”";
+        open = !open;
+        return ch;
+      });
+    } else if (mode === "corner_quotes") {
+      let open = true;
+      next = next.replace(/[“”"]/g, () => {
+        const ch = open ? "「" : "」";
+        open = !open;
+        return ch;
+      });
+    }
+    setShowHygiene(false);
+    if (next === draftText) {
+      onNotify("本页未发现需要清洗的内容。");
+      return;
+    }
+    handleTextChange(next);
+    onNotify("已完成本页排版清洗（可随时点击「撤销清洗」恢复）。");
+  };
+
   const startDrag = (e: React.MouseEvent) => {
     e.preventDefault();
     const move = (ev: MouseEvent) => {
@@ -884,7 +954,31 @@ figure img, img { max-width: 100%; height: auto; border-radius: 4px; }
                 </div>
               </div>
               <div
-                className="flex-1 overflow-auto p-4"
+                ref={scanScrollRef}
+                className={`flex-1 overflow-auto p-4 ${zoom > 1 ? "cursor-grab active:cursor-grabbing" : ""}`}
+                onMouseDown={(e) => {
+                  if (zoom <= 1 || !scanScrollRef.current) return;
+                  panState.current = {
+                    active: true,
+                    x: e.clientX,
+                    y: e.clientY,
+                    sl: scanScrollRef.current.scrollLeft,
+                    st: scanScrollRef.current.scrollTop,
+                  };
+                }}
+                onMouseMove={(e) => {
+                  if (!panState.current.active || !scanScrollRef.current) return;
+                  scanScrollRef.current.scrollLeft =
+                    panState.current.sl - (e.clientX - panState.current.x);
+                  scanScrollRef.current.scrollTop =
+                    panState.current.st - (e.clientY - panState.current.y);
+                }}
+                onMouseUp={() => {
+                  panState.current.active = false;
+                }}
+                onMouseLeave={() => {
+                  panState.current.active = false;
+                }}
                 onWheel={(e) => {
                   if (e.ctrlKey || e.metaKey) {
                     e.preventDefault();
@@ -989,6 +1083,63 @@ figure img, img { max-width: 100%; height: auto; border-radius: 4px; }
                     </button>
                   )}
                 </>
+              )}
+              {rightMode !== "reader" && payload?.text !== null && (
+                <div className="relative">
+                  <button
+                    onClick={() => setShowHygiene((s) => !s)}
+                    className="inline-flex items-center gap-1 rounded border border-[#c6d4cb] bg-white px-2 py-0.5 text-[#173c30] hover:bg-[#edf3ee]"
+                  >
+                    <Wand2 className="h-3 w-3 text-[#1f5d4b]" />
+                    本页清洗
+                  </button>
+                  {showHygiene && (
+                    <div className="absolute left-0 top-7 z-30 w-48 rounded-md border border-[#c6d4cb] bg-white py-1 shadow-lg">
+                      <button
+                        onClick={() => runHygiene("cjk_spaces")}
+                        className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
+                      >
+                        清理汉字间多余空格
+                      </button>
+                      <button
+                        onClick={() => runHygiene("fullwidth_punct")}
+                        className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
+                      >
+                        标点全角规范化
+                      </button>
+                      <button
+                        onClick={() => runHygiene("unwrap_lines")}
+                        className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
+                      >
+                        合并段内多余单换行
+                      </button>
+                      <button
+                        onClick={() => runHygiene("curly_quotes")}
+                        className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
+                      >
+                        直引号转中文弯引号 “”
+                      </button>
+                      <button
+                        onClick={() => runHygiene("corner_quotes")}
+                        className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
+                      >
+                        引号转直角引号 「」
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+              {hygieneUndo !== null && (
+                <button
+                  onClick={() => {
+                    handleTextChange(hygieneUndo);
+                    setHygieneUndo(null);
+                    onNotify("已撤销上次清洗。");
+                  }}
+                  className="rounded border border-[#d9c9b4] bg-[#fbf6ec] px-2 py-0.5 text-[#7a5219]"
+                >
+                  撤销清洗
+                </button>
               )}
             </div>
 

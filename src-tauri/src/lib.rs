@@ -8,8 +8,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use telysta_scribe::{
     ai::{self, AiConfig, ConnectionCheck, ProviderConfig, ProviderPreset, StructureSuggestion},
     book::{
-        self, BlockSummary, BookMeta, ChapterSummary, CompiledPreview, ReviewState,
-        StandaloneChapter, StructureConfig,
+        self, BlockSummary, BookMeta, ChapterSummary, CompiledPreview, PreflightReport,
+        ReviewState, StandaloneChapter, StructureConfig,
     },
     epub, pdf,
     production::{self, Direction, Output},
@@ -1031,6 +1031,32 @@ fn delete_block(root: String, page: u32, block_index: usize) -> Result<(), Strin
 }
 
 #[tauri::command]
+fn split_block(
+    root: String,
+    page: u32,
+    block_index: usize,
+    char_offset: usize,
+) -> Result<(), String> {
+    Project::open(Path::new(&root))?.split_block(page, block_index, char_offset)
+}
+
+#[tauri::command]
+fn merge_block_range(
+    root: String,
+    page: u32,
+    start_index: usize,
+    end_index: usize,
+    separator: String,
+) -> Result<(), String> {
+    Project::open(Path::new(&root))?.merge_block_range(page, start_index, end_index, &separator)
+}
+
+#[tauri::command]
+fn run_epub_preflight(root: String) -> Result<PreflightReport, String> {
+    Project::open(Path::new(&root))?.run_preflight()
+}
+
+#[tauri::command]
 fn save_standalone_chapters(
     root: String,
     chapters: Vec<StandaloneChapter>,
@@ -1845,8 +1871,11 @@ pub fn run() {
             compile_chapter_preview,
             update_block_text,
             merge_block_with_next,
+            merge_block_range,
+            split_block,
             insert_block_after,
             delete_block,
+            run_epub_preflight,
             save_standalone_chapters,
             publish_project_package,
             export_single_file,

@@ -153,6 +153,23 @@ pub struct BlockSummary {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PreflightIssue {
+    pub severity: String, // "error" | "warning" | "info"
+    pub category: String,
+    pub message: String,
+    pub chapter_index: Option<usize>,
+    pub page: Option<u32>,
+    pub block_key: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PreflightReport {
+    pub chapters: usize,
+    pub pages: usize,
+    pub issues: Vec<PreflightIssue>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CompiledPreview {
     pub chapter_index: usize,
     pub title: String,
@@ -376,6 +393,192 @@ impl Project {
         blocks.remove(block_index);
         self.write_page_blocks_owned(page, &blocks)?;
         self.shift_overrides_for_page(page, block_index, -1)
+    }
+
+    /// Splits a single block at UTF-8 byte offset (clamped to char boundary) into two adjacent blocks.
+    pub fn split_block(
+        &self,
+        page: u32,
+        block_index: usize,
+        char_offset: usize,
+    ) -> Result<(), String> {
+        let mut blocks = self.read_page_blocks_owned(page)?;
+        if block_index >= blocks.len() {
+            return Err("段落索引超出本页范围。".into());
+        }
+        let original = &blocks[block_index];
+        let byte_idx = original
+            .char_indices()
+            .nth(char_offset)
+            .map(|(idx, _)| idx)
+            .unwrap_or(original.len());
+        let left = original[..byte_idx].trim().to_owned();
+        let right = original[byte_idx..].trim().to_owned();
+        if left.is_empty() || right.is_empty() {
+            return Err("请将光标放在段落文字中间位置再拆分。".into());
+        }
+        blocks[block_index] = left;
+        blocks.insert(block_index + 1, right);
+        self.write_page_blocks_owned(page, &blocks)?;
+        self.shift_overrides_for_page(page, block_index + 1, 1)
+    }
+
+    /// Merges a contiguous range of blocks `[start_index..=end_index]` on the same page into one block.
+    pub fn merge_block_range(
+        &self,
+        page: u32,
+        start_index: usize,
+        end_index: usize,
+        separator: &str,
+    ) -> Result<(), String> {
+        let mut blocks = self.read_page_blocks_owned(page)?;
+        if start_index >= end_index || end_index >= blocks.len() {
+            return Err("请选择同一页内至少两个连续段落进行合并。".into());
+        }
+        let merged = blocks[start_index..=end_index].join(separator);
+        let removed = end_index - start_index;
+        blocks.splice(start_index..=end_index, std::iter::once(merged));
+        self.write_page_blocks_owned(page, &blocks)?;
+        // Shift overrides for indices after start_index down by `removed`
+        let mut structure = self.structure_config();
+        let mut next_map = BTreeMap::new();
+        for (k, v) in structure.block_overrides {
+            if let Some((p_str, i_str)) = k.split_once(':')
+                && let (Ok(p), Ok(idx)) = (p_str.parse::<u32>(), i_str.parse::<usize>())
+                && p == page
+            {
+                if idx > start_index && idx <= end_index {
+                    continue;
+                }
+                if idx > end_index {
+                    next_map.insert(reading::block_key(p, idx - removed), v);
+                    continue;
+                }
+            }
+            next_map.insert(k, v);
+        }
+        structure.block_overrides = next_map;
+        self.save_structure_config(&structure)
+    }
+
+    /// Runs an in-studio EPUB 3 preflight audit (metadata, cover, structure, images, notes, chapter length).
+    pub fn run_preflight(&self) -> Result<PreflightReport, String> {
+        let meta = self.book_meta();
+        let structure = self.structure_config();
+        let pages = self.studio_pages()?;
+        let sections = reading::sections_with_options(
+            &pages,
+            &meta.title,
+            meta.profile,
+            Some(&structure.block_overrides),
+        )?;
+        let mut issues = Vec::new();
+
+        if meta.title.trim().is_empty() {
+            issues.push(PreflightIssue {
+                severity: "error".into(),
+                category: "元数据".into(),
+                message: "缺少书名（dc:title）。".into(),
+                chapter_index: None,
+                page: None,
+                block_key: None,
+            });
+        }
+        if meta.author.trim().is_empty() {
+            issues.push(PreflightIssue {
+                severity: "warning".into(),
+                category: "元数据".into(),
+                message: "未填写作者（dc:creator），建议在「书目样式」中补充。".into(),
+                chapter_index: None,
+                page: None,
+                block_key: None,
+            });
+        }
+        if meta.cover.is_none() {
+            issues.push(PreflightIssue {
+                severity: "info".into(),
+                category: "封面".into(),
+                message: "尚未设置电子书封面图片。".into(),
+                chapter_index: None,
+                page: None,
+                block_key: None,
+            });
+        }
+
+        for (sec_idx, section) in sections.iter().enumerate() {
+            let visible_blocks = section
+                .blocks
+                .iter()
+                .filter(|b| b.kind != reading::Kind::Ignored && !b.text.trim().is_empty())
+                .count();
+            if visible_blocks == 0 {
+                issues.push(PreflightIssue {
+                    severity: "warning".into(),
+                    category: "章节结构".into(),
+                    message: format!("第 {} 章《{}》没有可见正文内容。", sec_idx + 1, section.title),
+                    chapter_index: Some(sec_idx),
+                    page: section.blocks.first().map(|b| b.page.number),
+                    block_key: None,
+                });
+            }
+            if let (Some(first), Some(last)) = (section.blocks.first(), section.blocks.last()) {
+                let span = last.page.number.saturating_sub(first.page.number) + 1;
+                if span >= 35 {
+                    issues.push(PreflightIssue {
+                        severity: "info".into(),
+                        category: "章节长度".into(),
+                        message: format!(
+                            "《{}》跨越 {span} 页（P{}–P{}），请确认是否遗漏了子章标题。",
+                            section.title, first.page.number, last.page.number
+                        ),
+                        chapter_index: Some(sec_idx),
+                        page: Some(first.page.number),
+                        block_key: None,
+                    });
+                }
+            }
+            for block in &section.blocks {
+                if block.kind == reading::Kind::Ignored {
+                    continue;
+                }
+                let key = reading::block_key(block.page.number, block.block_index);
+                if block.text.contains('\u{FFFD}') {
+                    issues.push(PreflightIssue {
+                        severity: "error".into(),
+                        category: "编码异常".into(),
+                        message: format!("原第 {} 页包含无法解码的乱码字符 \u{FFFD}。", block.page.number),
+                        chapter_index: Some(sec_idx),
+                        page: Some(block.page.number),
+                        block_key: Some(key.clone()),
+                    });
+                }
+                if block.text.match_indices("imgs/").any(|(i, _)| {
+                    let name = block.text[i..]
+                        .split(['"', '\'', ')', ' ', '<', '>', '\n'])
+                        .next()
+                        .unwrap_or("");
+                    !crate::epub::valid_image(block.page, name)
+                }) {
+                    issues.push(PreflightIssue {
+                        severity: "error".into(),
+                        category: "缺失插图".into(),
+                        message: format!(
+                            "原第 {} 页引用的本地插图文件不存在或损坏。",
+                            block.page.number
+                        ),
+                        chapter_index: Some(sec_idx),
+                        page: Some(block.page.number),
+                        block_key: Some(key),
+                    });
+                }
+            }
+        }
+
+        Ok(PreflightReport {
+            chapters: sections.len(),
+            pages: pages.len(),
+            issues,
+        })
     }
 
     /// Converts standalone chapters into synthetic `reading::Page` records so the unified
@@ -1059,5 +1262,18 @@ mod tests {
         .unwrap();
         assert!(preview2.body_html.contains("align-center"));
         assert!(preview2.body_html.contains("page-break-before"));
+
+        // Split block at char offset and merge range back
+        proj.split_block(1, 1, 7).unwrap();
+        let after_split = proj.read_page(1).unwrap().unwrap();
+        assert!(after_split.contains("君士坦丁堡之围\n\n（修订）。补记一句。"), "{after_split}");
+        proj.merge_block_range(1, 1, 2, "").unwrap();
+        assert!(proj.read_page(1).unwrap().unwrap().contains("君士坦丁堡之围（修订）。补记一句。"));
+
+        // Preflight audit flags missing author & cover cleanly
+        let report = proj.run_preflight().unwrap();
+        assert!(report.chapters >= 1);
+        assert!(report.issues.iter().any(|i| i.category == "元数据"));
+        assert!(report.issues.iter().any(|i| i.category == "封面"));
     }
 }

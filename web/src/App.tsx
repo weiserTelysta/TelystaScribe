@@ -3,12 +3,14 @@ import { listen } from "@tauri-apps/api/event";
 import {
   BookOpen,
   FileEdit,
+  Globe,
   Layers,
   LayoutGrid,
   ScanText,
   Settings,
 } from "lucide-react";
 import { api } from "./lib/api";
+import { loadLocale, saveLocale, t, type Locale } from "./lib/i18n";
 import type {
   AiProofreadProgressEvent,
   OcrProgressEvent,
@@ -35,6 +37,7 @@ export default function App() {
   const [queue, setQueue] = useState<QueueSnapshot | null>(null);
   const [queueOpen, setQueueOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [locale, setLocale] = useState<Locale>(() => loadLocale());
   const [ocrEvents, setOcrEvents] = useState<Record<string, OcrProgressEvent>>({});
   const [aiBookEvents, setAiBookEvents] = useState<
     Record<string, AiProofreadProgressEvent>
@@ -164,7 +167,7 @@ export default function App() {
                 className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-[#547063] hover:bg-[#edf3ee]"
               >
                 <LayoutGrid className="h-3.5 w-3.5" />
-                书库
+                {t(locale, "library")}
               </button>
               <span className="max-w-[200px] truncate text-sm font-semibold text-[#173c30]">
                 {project.meta.title || project.title}
@@ -182,7 +185,7 @@ export default function App() {
                     }`}
                   >
                     <ScanText className="h-3.5 w-3.5" />
-                    ① 识别管理
+                    {t(locale, "stageOcr")}
                   </button>
                 )}
                 <button
@@ -194,7 +197,9 @@ export default function App() {
                   }`}
                 >
                   <FileEdit className="h-3.5 w-3.5" />
-                  {project.source_kind === "standalone" ? "① 文稿校对" : "② 图文校对"}
+                  {project.source_kind === "standalone"
+                    ? t(locale, "stageProofreadStandalone")
+                    : t(locale, "stageProofread")}
                 </button>
                 <button
                   onClick={() => setStage("studio")}
@@ -205,14 +210,16 @@ export default function App() {
                   }`}
                 >
                   <BookOpen className="h-3.5 w-3.5" />
-                  {project.source_kind === "standalone" ? "② EPUB 排版" : "③ EPUB 排版"}
+                  {project.source_kind === "standalone"
+                    ? t(locale, "stageStudioStandalone")
+                    : t(locale, "stageStudio")}
                 </button>
               </nav>
             </>
           )}
         </div>
 
-        {/* Right Global Controls: Background Queue Capsule + Settings */}
+        {/* Right Global Controls: Background Queue Capsule + Language + Settings */}
         <div className="flex shrink-0 items-center gap-2 text-xs">
           <button
             onClick={() => setQueueOpen(true)}
@@ -224,8 +231,21 @@ export default function App() {
           >
             <Layers className="h-3.5 w-3.5" />
             {queue?.running
-              ? `后台队列运行中 (${queue.tasks.length})`
-              : `后台队列 (${queue?.tasks.length ?? 0})`}
+              ? `${t(locale, "queueRunning")} (${queue.tasks.length})`
+              : `${t(locale, "queueIdle")} (${queue?.tasks.length ?? 0})`}
+          </button>
+
+          <button
+            onClick={() => {
+              const next: Locale = locale === "zh" ? "en" : "zh";
+              setLocale(next);
+              saveLocale(next);
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-[#c6d4cb] bg-white px-2 py-1 text-[#264d3e] hover:bg-[#edf3ee]"
+            title="切换语言 / Switch Language"
+          >
+            <Globe className="h-3.5 w-3.5" />
+            {locale === "zh" ? "EN" : "中文"}
           </button>
 
           <button
@@ -233,7 +253,7 @@ export default function App() {
             className="inline-flex items-center gap-1 rounded-md border border-[#c6d4cb] bg-white px-2.5 py-1 text-[#264d3e] hover:bg-[#edf3ee]"
           >
             <Settings className="h-3.5 w-3.5" />
-            设置与 AI
+            {t(locale, "settingsAi")}
           </button>
         </div>
       </header>
@@ -290,11 +310,9 @@ export default function App() {
       {/* Bottom Status Bar */}
       <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[#d5dfd8] bg-[#edf1eb] px-4 text-xs">
         <span className={toast?.error ? "text-[#932e26]" : "text-[#456056]"}>
-          {toast?.msg ?? "就绪。"}
+          {toast?.msg ?? t(locale, "ready")}
         </span>
-        <span className="text-[#547063]">
-          TelystaScribe v0.3.0 · 历史文献校对与独立 EPUB 3 排版工作台
-        </span>
+        <span className="text-[#547063]">{t(locale, "footerTagline")}</span>
       </footer>
 
       {/* Non-blocking Background Queue Drawer */}
