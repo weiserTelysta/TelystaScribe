@@ -1,4 +1,11 @@
-export type BookProfile = "historical" | "classical_poetry" | "modern_prose";
+export type BookProfile =
+  | "historical"
+  | "academic_monograph"
+  | "classical_poetry"
+  | "classical_vertical"
+  | "literary_fiction"
+  | "bilingual_edition"
+  | "modern_prose";
 export type Boundary = "Auto" | "Join" | "Separate";
 export type Direction = "Horizontal" | "Vertical" | "Both";
 export type Protocol = "open_ai_compatible" | "anthropic" | "gemini";
@@ -266,7 +273,7 @@ export interface RoleBindings {
   vision: RoleTarget | null;
 }
 
-export type OcrEngineKind = "paddle_ocr" | "ai_vision";
+export type OcrEngineKind = "paddle_ocr" | "ai_vision" | "custom_http";
 
 export interface OcrConfig {
   engine: OcrEngineKind;
@@ -274,6 +281,9 @@ export interface OcrConfig {
   paddle_model: string;
   vision_provider_id: string | null;
   vision_model: string | null;
+  custom_url: string;
+  custom_model: string;
+  custom_auth_header: string;
 }
 
 export interface AiConfig {
@@ -287,6 +297,7 @@ export interface AiConfigSnapshot {
   roles: RoleBindings;
   ocr: OcrConfig;
   paddle_saved: boolean;
+  custom_ocr_saved: boolean;
 }
 
 export interface AiProofreadProgressEvent {

@@ -377,6 +377,77 @@ impl Project {
 
     /// Re-runs single-page OCR via a configured multimodal AI Vision model, replacing raw ocr.md
     /// while keeping any user edits in `edits/{page}.md` untouched.
+    pub fn run_custom_http_ocr(
+        &self,
+        ocr_cfg: &crate::ai::OcrConfig,
+        pause: &AtomicBool,
+        report: impl Fn(Progress),
+    ) -> Result<scheduler::Outcome, String> {
+        let _lock = self.lock()?;
+        self.report("正在检查原 PDF", &report);
+        if file_hash(&self.source)? != self.fingerprint {
+            return Err("原 PDF 的内容已变化。请用这份文件创建新项目。".into());
+        }
+        let pending: Vec<u32> = self
+            .pages
+            .iter()
+            .copied()
+            .filter(|page| !self.page_path(*page).join("ocr.md").is_file())
+            .collect();
+        for (idx, page) in pending.iter().enumerate() {
+            if pause.load(Ordering::Acquire) {
+                return Ok(scheduler::Outcome::Paused);
+            }
+            self.report(
+                format!(
+                    "自定义 OCR · 正在渲染原第 {page} 页（{}/{}）",
+                    idx + 1,
+                    pending.len()
+                ),
+                &report,
+            );
+            let rendered = pdf::render_page(&self.source, *page)?;
+            let png =
+                crate::ai::encode_rgba_png(rendered.width, rendered.height, &rendered.rgba, 1600);
+            if pause.load(Ordering::Acquire) {
+                return Ok(scheduler::Outcome::Paused);
+            }
+            self.report(
+                format!(
+                    "自定义 OCR · 正在识别原第 {page} 页（{}/{}）",
+                    idx + 1,
+                    pending.len()
+                ),
+                &report,
+            );
+            let text = crate::ai::ocr_page_with_custom_http(ocr_cfg, *page, &png)?;
+            self.save_raw_ocr_page(*page, &text)?;
+            self.report(format!("原第 {page} 页 · 已保存"), &report);
+        }
+        Ok(scheduler::Outcome::Complete)
+    }
+
+    pub fn re_ocr_page_with_custom_http(
+        &self,
+        page: u32,
+        ocr_cfg: &crate::ai::OcrConfig,
+        report: impl Fn(Progress),
+    ) -> Result<(), String> {
+        let _lock = self.lock()?;
+        self.require_page(page)?;
+        if file_hash(&self.source)? != self.fingerprint {
+            return Err("原 PDF 的内容已变化。请用这份文件创建新项目。".into());
+        }
+        self.report(format!("自定义 OCR · 正在渲染原第 {page} 页"), &report);
+        let rendered = pdf::render_page(&self.source, page)?;
+        let png = crate::ai::encode_rgba_png(rendered.width, rendered.height, &rendered.rgba, 1600);
+        self.report(format!("自定义 OCR · 正在识别原第 {page} 页"), &report);
+        let text = crate::ai::ocr_page_with_custom_http(ocr_cfg, page, &png)?;
+        self.save_raw_ocr_page(page, &text)?;
+        self.report(format!("原第 {page} 页 · 自定义 OCR 重识已完成"), &report);
+        Ok(())
+    }
+
     pub fn re_ocr_page_with_vision(
         &self,
         page: u32,
@@ -439,12 +510,22 @@ impl Project {
         token: &str,
         report: impl Fn(Progress) + Sync,
     ) -> Result<(), String> {
+        self.re_ocr_page_with_endpoint(page, Some(token), &paddle::Endpoint::default(), report)
+    }
+
+    pub fn re_ocr_page_with_endpoint(
+        &self,
+        page: u32,
+        token: Option<&str>,
+        endpoint: &paddle::Endpoint,
+        report: impl Fn(Progress) + Sync,
+    ) -> Result<(), String> {
         let _lock = self.lock()?;
         self.require_page(page)?;
         if file_hash(&self.source)? != self.fingerprint {
             return Err("原 PDF 的内容已变化。请用这份文件创建新项目。".into());
         }
-        let authorization = paddle::authorization(token)?;
+        let authorization = token.map(paddle::authorization).transpose()?;
         let ts = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|e| e.to_string())?
@@ -462,8 +543,15 @@ impl Project {
             &format!("{:x}", Sha256::digest(format!("{}:reocr:{page}:{ts}", self.identity)))[..40]
         );
         self.report(format!("原第 {page} 页 · 正在提交单页重识"), &report);
-        paddle::submit_grouped(&sample, &dir, vec![page], authorization.clone(), Some(&batch))?;
-        paddle::resume_reporting(&dir, authorization, |progress| {
+        paddle::submit_grouped_with_endpoint(
+            &sample,
+            &dir,
+            vec![page],
+            authorization.clone(),
+            Some(&batch),
+            endpoint,
+        )?;
+        paddle::resume_reporting_with_endpoint(&dir, authorization, endpoint, None, |progress| {
             let stage = match progress {
                 paddle::Progress::Queued => "云端排队中",
                 paddle::Progress::Running(_) => "云端识别中",
@@ -735,6 +823,17 @@ impl Project {
         pause: &AtomicBool,
         report: impl Fn(Progress) + Sync,
     ) -> Result<scheduler::Outcome, String> {
+        self.run_ocr_with_endpoint(token, &paddle::Endpoint::default(), limit, pause, report)
+    }
+
+    pub fn run_ocr_with_endpoint(
+        &self,
+        token: Option<&str>,
+        endpoint: &paddle::Endpoint,
+        limit: usize,
+        pause: &AtomicBool,
+        report: impl Fn(Progress) + Sync,
+    ) -> Result<scheduler::Outcome, String> {
         let _lock = self.lock()?;
         self.report("正在检查原 PDF", &report);
         if file_hash(&self.source)? != self.fingerprint {
@@ -757,6 +856,7 @@ impl Project {
                     &ocr.join(format!("chunk-{index:05}")),
                     chunks[index],
                     authorization.as_ref(),
+                    endpoint,
                     pause,
                     &|mut progress| {
                         progress.message = format!("并发 {width} · {}", progress.message);
@@ -781,6 +881,7 @@ impl Project {
         directory: &Path,
         pages: &[u32],
         authorization: Option<&reqwest::header::HeaderValue>,
+        endpoint: &paddle::Endpoint,
         pause: &AtomicBool,
         report: &impl Fn(Progress),
     ) -> Result<(), String> {
@@ -808,10 +909,15 @@ impl Project {
             return Ok(());
         }
         if split.exists() {
-            return self.run_split(directory, pages, authorization, pause, report);
+            return self.run_split(directory, pages, authorization, endpoint, pause, report);
         }
-        let authorization =
-            authorization.ok_or("请在 OCR 凭据中保存 AI Studio Access Token，再继续识别。")?;
+        let ep = endpoint.normalized();
+        let is_local = ep.jobs_url.starts_with("http://127.0.0.1")
+            || ep.jobs_url.starts_with("http://localhost")
+            || ep.jobs_url.starts_with("http://[::1]");
+        if authorization.is_none() && !is_local {
+            return Err("请先在设置中保存 OCR API Token，或改用本地/多模态 OCR 接口。".into());
+        }
         fs::create_dir_all(directory).map_err(|error| error.to_string())?;
         let batch = format!(
             "telysta-{}",
@@ -834,38 +940,61 @@ impl Project {
                 }
                 write_atomic(&split, b"", false)?;
                 let _ = fs::remove_file(&sample);
-                return self.run_split(directory, pages, Some(authorization), pause, report);
+                return self.run_split(directory, pages, authorization, endpoint, pause, report);
             } else {
                 if pause.load(Ordering::Acquire) {
                     return Ok(());
                 }
                 self.report(format!("{range} · 正在提交"), report);
-                paddle::submit_grouped(
+                paddle::submit_grouped_with_endpoint(
                     &sample,
                     directory,
                     pages.to_vec(),
-                    authorization.clone(),
+                    authorization.cloned(),
                     Some(&batch),
+                    &ep,
                 )?;
             }
         }
 
+        if pause.load(Ordering::Acquire) {
+            return Ok(());
+        }
         if !job_path.exists() {
             self.report(format!("{range} · 正在找回云端任务"), report);
-            paddle::recover_submission(directory, pages.to_vec(), &batch, authorization.clone())?;
+            paddle::recover_submission_with_endpoint(
+                directory,
+                pages.to_vec(),
+                &batch,
+                authorization.cloned(),
+                &ep,
+            )?;
         }
         self.check_job_pages(directory, pages)?;
-        paddle::resume_reporting(directory, authorization.clone(), |progress| {
-            let stage = match progress {
-                paddle::Progress::Queued => "云端排队中".into(),
-                paddle::Progress::Running(Some(count)) => {
-                    format!("云端已识别 {count}/{} 页", pages.len())
-                }
-                paddle::Progress::Running(None) => "云端识别中".into(),
-                paddle::Progress::Downloading => "正在下载结果".into(),
-            };
-            self.report(format!("{range} · {stage}"), report);
-        })?;
+        match paddle::resume_reporting_with_endpoint(
+            directory,
+            authorization.cloned(),
+            &ep,
+            Some(pause),
+            |progress| {
+                let stage = match progress {
+                    paddle::Progress::Queued => "云端排队中".into(),
+                    paddle::Progress::Running(Some(count)) => {
+                        format!("云端已识别 {count}/{} 页", pages.len())
+                    }
+                    paddle::Progress::Running(None) => "云端识别中".into(),
+                    paddle::Progress::Downloading => "正在下载结果".into(),
+                };
+                self.report(format!("{range} · {stage}"), report);
+            },
+        ) {
+            Ok(_) => {}
+            Err(err) if err == paddle::PAUSED_ERR => {
+                self.report(format!("{range} · 已暂停（云端任务编号已保留，下次可续接）"), report);
+                return Ok(());
+            }
+            Err(err) => return Err(err),
+        }
         self.adopt_results(directory, pages, true)?;
         let _ = fs::remove_file(sample);
         self.report(format!("{range} · 已保存"), report);
@@ -877,6 +1006,7 @@ impl Project {
         directory: &Path,
         pages: &[u32],
         authorization: Option<&reqwest::header::HeaderValue>,
+        endpoint: &paddle::Endpoint,
         pause: &AtomicBool,
         report: &impl Fn(Progress),
     ) -> Result<(), String> {
@@ -884,8 +1014,8 @@ impl Project {
             return Err("保存的 OCR 拆分信息无效。".into());
         }
         let (first, second) = pages.split_at(pages.len() / 2);
-        self.run_chunk(&directory.join("a"), first, authorization, pause, report)?;
-        self.run_chunk(&directory.join("b"), second, authorization, pause, report)
+        self.run_chunk(&directory.join("a"), first, authorization, endpoint, pause, report)?;
+        self.run_chunk(&directory.join("b"), second, authorization, endpoint, pause, report)
     }
 
     fn check_job_pages(&self, directory: &Path, pages: &[u32]) -> Result<(), String> {

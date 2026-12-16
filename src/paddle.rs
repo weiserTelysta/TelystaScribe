@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read, Seek, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,8 +13,44 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tempfile::{Builder, NamedTempFile};
 
-const JOBS_URL: &str = "https://paddleocr.aistudio-app.com/api/v2/ocr/jobs";
-const MODEL: &str = "PaddleOCR-VL-1.8";
+pub const DEFAULT_JOBS_URL: &str = "https://paddleocr.aistudio-app.com/api/v2/ocr/jobs";
+pub const DEFAULT_MODEL: &str = "PaddleOCR-VL-1.8";
+pub const PAUSED_ERR: &str = "OCR_PAUSED_BY_USER";
+const JOBS_URL: &str = DEFAULT_JOBS_URL;
+
+#[derive(Clone, Debug)]
+pub struct Endpoint {
+    pub jobs_url: String,
+    pub model: String,
+}
+
+impl Default for Endpoint {
+    fn default() -> Self {
+        Self {
+            jobs_url: DEFAULT_JOBS_URL.to_owned(),
+            model: DEFAULT_MODEL.to_owned(),
+        }
+    }
+}
+
+impl Endpoint {
+    pub fn normalized(&self) -> Self {
+        let jobs_url = self.jobs_url.trim().trim_end_matches('/');
+        let model = self.model.trim();
+        Self {
+            jobs_url: if jobs_url.is_empty() {
+                DEFAULT_JOBS_URL.to_owned()
+            } else {
+                jobs_url.to_owned()
+            },
+            model: if model.is_empty() {
+                DEFAULT_MODEL.to_owned()
+            } else {
+                model.to_owned()
+            },
+        }
+    }
+}
 const OPTIONS: &str =
     r#"{"useDocOrientationClassify":false,"useDocUnwarping":false,"useChartRecognition":false}"#;
 const JOB_FILE: &str = "job.json";
@@ -173,21 +210,42 @@ pub fn submit_grouped(
     authorization: HeaderValue,
     batch: Option<&str>,
 ) -> Result<()> {
+    submit_grouped_with_endpoint(
+        sample_path,
+        job_dir,
+        original_pages,
+        Some(authorization),
+        batch,
+        &Endpoint::default(),
+    )
+}
+
+pub fn submit_grouped_with_endpoint(
+    sample_path: &Path,
+    job_dir: &Path,
+    original_pages: Vec<u32>,
+    authorization: Option<HeaderValue>,
+    batch: Option<&str>,
+    endpoint: &Endpoint,
+) -> Result<()> {
+    let ep = endpoint.normalized();
     validate_page_map(&original_pages)?;
     let file = pdf_part(sample_path)?;
-    let api = client(redirect::Policy::none())?;
+    let api = client_for_url(&ep.jobs_url, redirect::Policy::none())?;
     let mut form = multipart::Form::new()
-        .text("model", MODEL)
+        .text("model", ep.model.clone())
         .text("optionalPayload", OPTIONS)
         .part("file", file);
     if let Some(batch) = batch {
         form = form.text("batchId", batch.to_owned());
     }
-    let request = api
-        .post(JOBS_URL)
-        .header(AUTHORIZATION, authorization)
+    let mut request = api
+        .post(&ep.jobs_url)
         .timeout(TRANSFER_TIMEOUT)
         .multipart(form);
+    if let Some(auth) = authorization {
+        request = request.header(AUTHORIZATION, auth);
+    }
 
     fs::create_dir_all(job_dir)
         .map_err(|error| format!("Could not create job directory. {error}"))?;
@@ -226,21 +284,22 @@ pub fn submit_grouped(
             ));
         }
     };
-    persist_job(job_dir, staged, submission.job_id, original_pages)
+    persist_job_model(job_dir, staged, submission.job_id, original_pages, ep.model)
 }
 
-fn persist_job(
+fn persist_job_model(
     job_dir: &Path,
     mut staged: NamedTempFile,
     id: String,
     pages: Vec<u32>,
+    model: String,
 ) -> Result<()> {
     if !valid_job_id(&id) {
         return Err("The service returned an invalid job ID.".into());
     }
     let job = Job {
         schema_version: 1,
-        model: MODEL.to_owned(),
+        model,
         job_id: id,
         original_pages: pages,
     };
@@ -265,29 +324,46 @@ pub fn recover_submission(
     batch: &str,
     authorization: HeaderValue,
 ) -> Result<()> {
+    recover_submission_with_endpoint(
+        job_dir,
+        pages,
+        batch,
+        Some(authorization),
+        &Endpoint::default(),
+    )
+}
+
+pub fn recover_submission_with_endpoint(
+    job_dir: &Path,
+    pages: Vec<u32>,
+    batch: &str,
+    authorization: Option<HeaderValue>,
+    endpoint: &Endpoint,
+) -> Result<()> {
+    let ep = endpoint.normalized();
     if !valid_job_id(batch) {
         return Err("OCR 批次编号无效。".into());
     }
-    let api = client(redirect::Policy::none())?;
-    let listing: BatchResults = api_data(
-        api.get(format!("{JOBS_URL}/batch/{batch}"))
-            .header(AUTHORIZATION, authorization),
-        "Recover submission",
-    )
-    .map_err(|error| format!("查询之前的 OCR 提交失败，可稍后继续原批次。{error}"))?;
+    let api = client_for_url(&ep.jobs_url, redirect::Policy::none())?;
+    let mut req = api.get(format!("{}/batch/{batch}", ep.jobs_url));
+    if let Some(auth) = authorization {
+        req = req.header(AUTHORIZATION, auth);
+    }
+    let listing: BatchResults = api_data(req, "Recover submission")
+        .map_err(|error| format!("查询之前的 OCR 提交失败，可稍后继续原批次。{error}"))?;
     let mut matches = listing.extract_result.unwrap_or_default();
     if matches.len() != 1 {
         return Err("暂时无法确认上一笔提交，请稍后再点继续 OCR。".into());
     }
     let staged = NamedTempFile::new_in(job_dir).map_err(|error| error.to_string())?;
-    persist_job(job_dir, staged, matches.remove(0).job_id, pages)
+    persist_job_model(job_dir, staged, matches.remove(0).job_id, pages, ep.model)
 }
 
 pub fn read_job(job_dir: &Path) -> Result<Job> {
     let state = fs::read(job_dir.join(JOB_FILE))
         .map_err(|error| format!("Could not read job.json. {error}"))?;
     let job: Job = serde_json::from_slice(&state).map_err(|_| "job.json has invalid contents.")?;
-    if job.schema_version != 1 || job.model != MODEL || !valid_job_id(&job.job_id) {
+    if job.schema_version != 1 || job.model.trim().is_empty() || !valid_job_id(&job.job_id) {
         return Err("job.json is incompatible or has an invalid job ID.".into());
     }
     validate_page_map(&job.original_pages)?;
@@ -297,8 +373,10 @@ pub fn read_job(job_dir: &Path) -> Result<Job> {
 pub fn resume(job_dir: &Path, authorization: HeaderValue) -> Result<usize> {
     finish(
         job_dir,
-        authorization,
+        Some(authorization),
+        &Endpoint::default(),
         POLL_BUDGET,
+        None,
         |progress| match progress {
             Progress::Queued => eprintln!("OCR job pending."),
             Progress::Running(_) => eprintln!("OCR job running."),
@@ -312,15 +390,42 @@ pub fn resume_reporting(
     authorization: HeaderValue,
     progress: impl FnMut(Progress),
 ) -> Result<usize> {
-    finish(job_dir, authorization, Duration::from_secs(900), progress)
+    finish(
+        job_dir,
+        Some(authorization),
+        &Endpoint::default(),
+        Duration::from_secs(900),
+        None,
+        progress,
+    )
+}
+
+pub fn resume_reporting_with_endpoint(
+    job_dir: &Path,
+    authorization: Option<HeaderValue>,
+    endpoint: &Endpoint,
+    pause: Option<&AtomicBool>,
+    progress: impl FnMut(Progress),
+) -> Result<usize> {
+    finish(
+        job_dir,
+        authorization,
+        endpoint,
+        Duration::from_secs(900),
+        pause,
+        progress,
+    )
 }
 
 fn finish(
     job_dir: &Path,
-    authorization: HeaderValue,
+    authorization: Option<HeaderValue>,
+    endpoint: &Endpoint,
     budget: Duration,
+    pause: Option<&AtomicBool>,
     mut progress: impl FnMut(Progress),
 ) -> Result<usize> {
+    let ep = endpoint.normalized();
     let job = read_job(job_dir)?;
     let result_dir = job_dir.join(RESULT_DIR);
     if result_dir.exists() {
@@ -336,10 +441,13 @@ fn finish(
         }
         return Ok(pages.len());
     }
-    let api = client(redirect::Policy::none())?;
-    let url = poll(&api, &job, authorization, budget, &mut progress)?;
+    let api = client_for_url(&ep.jobs_url, redirect::Policy::none())?;
+    let url = poll(&api, &ep.jobs_url, &job, authorization, budget, pause, &mut progress)?;
+    if pause.is_some_and(|p| p.load(Ordering::Acquire)) {
+        return Err(PAUSED_ERR.into());
+    }
     progress(Progress::Downloading);
-    let download = client(redirect::Policy::limited(5))?;
+    let download = client_for_url(&url, redirect::Policy::limited(5))?;
     let bytes = download_file(&download, &url, MAX_RESULT_BYTES, "Result download")?;
     let pages = parse_result(&bytes, job.original_pages.len())?;
     write_result(job_dir, &bytes, &job.original_pages, &pages)?;
@@ -348,7 +456,11 @@ fn finish(
 
 fn download_file(download: &Client, url: &str, limit: u64, action: &str) -> Result<Vec<u8>> {
     let url = Url::parse(url).map_err(|_| "The service returned an invalid download URL.")?;
-    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+    let is_local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"));
+    if !(url.scheme() == "https" || (url.scheme() == "http" && is_local))
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
         return Err("The service returned an invalid download URL.".into());
     }
     let response = send(download.get(url).timeout(TRANSFER_TIMEOUT), action)?;
@@ -414,16 +526,26 @@ fn reserve_submission(job_dir: &Path) -> Result<()> {
         .map_err(|error| format!("Could not save the submission reservation. {error}"))
 }
 
-fn client(redirects: redirect::Policy) -> Result<Client> {
-    Client::builder()
-        .https_only(true)
+fn client_for_url(url: &str, redirects: redirect::Policy) -> Result<Client> {
+    let is_local = url.starts_with("http://127.0.0.1")
+        || url.starts_with("http://localhost")
+        || url.starts_with("http://[::1]");
+    let mut builder = Client::builder()
         .redirect(redirects)
         .referer(false)
         .retry(reqwest::retry::never())
         .connect_timeout(Duration::from_secs(10))
-        .timeout(REQUEST_TIMEOUT)
+        .timeout(REQUEST_TIMEOUT);
+    if !is_local {
+        builder = builder.https_only(true);
+    }
+    builder
         .build()
-        .map_err(|_| "Could not initialize the HTTPS client.".into())
+        .map_err(|_| "Could not initialize the HTTP client.".into())
+}
+
+fn client(redirects: redirect::Policy) -> Result<Client> {
+    client_for_url(JOBS_URL, redirects)
 }
 
 fn send(request: RequestBuilder, action: &str) -> Result<Response> {
@@ -515,25 +637,31 @@ fn valid_job_id(job_id: &str) -> bool {
 
 fn poll(
     api: &Client,
+    jobs_url: &str,
     job: &Job,
-    authorization: HeaderValue,
+    authorization: Option<HeaderValue>,
     budget: Duration,
+    pause: Option<&AtomicBool>,
     progress: &mut impl FnMut(Progress),
 ) -> Result<String> {
-    let endpoint = format!("{JOBS_URL}/{}", job.job_id);
+    let endpoint = format!("{}/{}", jobs_url.trim_end_matches('/'), job.job_id);
     let deadline = Instant::now() + budget;
     let mut previous_state = None;
     loop {
+        if pause.is_some_and(|p| p.load(Ordering::Acquire)) {
+            return Err(PAUSED_ERR.into());
+        }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err("The wait limit elapsed. Run resume to continue the saved job.".into());
         }
-        let status: JobStatus = api_data(
-            api.get(&endpoint)
-                .header(AUTHORIZATION, authorization.clone())
-                .timeout(remaining.min(REQUEST_TIMEOUT)),
-            "Status check",
-        )?;
+        let mut req = api
+            .get(&endpoint)
+            .timeout(remaining.min(REQUEST_TIMEOUT));
+        if let Some(ref auth) = authorization {
+            req = req.header(AUTHORIZATION, auth.clone());
+        }
+        let status: JobStatus = api_data(req, "Status check")?;
         let state = match status {
             JobStatus::Pending => Progress::Queued,
             JobStatus::Running { progress } => {
@@ -555,7 +683,14 @@ fn poll(
             progress(state);
             previous_state = Some(state);
         }
-        thread::sleep(POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())));
+        // Sleep in short 200ms slices so clicking Pause cancels immediately without waiting 5s+
+        let wait_until = Instant::now() + POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now()));
+        while Instant::now() < wait_until {
+            if pause.is_some_and(|p| p.load(Ordering::Acquire)) {
+                return Err(PAUSED_ERR.into());
+            }
+            thread::sleep(Duration::from_millis(200).min(wait_until.saturating_duration_since(Instant::now())));
+        }
     }
 }
 

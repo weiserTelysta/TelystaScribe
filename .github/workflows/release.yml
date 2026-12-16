@@ -33,16 +33,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
-            args: --target aarch64-apple-darwin
-            pdfium_dest: src-tauri/target/aarch64-apple-darwin/release
-          - platform: macos-13
-            args: --target x86_64-apple-darwin
-            pdfium_dest: src-tauri/target/x86_64-apple-darwin/release
-          - platform: windows-latest
-            args: --target x86_64-pc-windows-msvc
-            pdfium_dest: src-tauri/target/x86_64-pc-windows-msvc/release
+          - name: macOS Apple Silicon (arm64)
+            platform: macos-latest
+            rust_target: aarch64-apple-darwin
+            pdfium_target: mac-arm64
+          - name: macOS Intel (x64)
+            platform: macos-latest
+            rust_target: x86_64-apple-darwin
+            pdfium_target: mac-x64
+          - name: Windows x64
+            platform: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            pdfium_target: win-x64
 
+    name: Build ${{ matrix.name }}
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -55,23 +59,34 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || (matrix.platform == 'macos-13' && 'x86_64-apple-darwin' || 'x86_64-pc-windows-msvc') }}
+          targets: ${{ matrix.rust_target }}
 
-      - name: Install Web Dependencies
-        working-directory: web
-        run: npm ci
+      - name: Install Web Dependencies & Tauri CLI
+        run: |
+          npm --prefix web ci
+          npm install -g @tauri-apps/cli@^2
 
-      - name: Fetch Pinned PDFium Runtime
-        run: python3 scripts/setup-pdfium.py ${{ matrix.pdfium_dest }}
+      - name: Fetch Pinned PDFium Runtime into Bundle Resources
+        run: python3 scripts/setup-pdfium.py --target ${{ matrix.pdfium_target }} src-tauri/resources
 
-      - name: Build & Release Tauri App + Updater Manifest (latest.json)
+      - name: Prepare Extra Tauri Build Args
+        id: build_args
+        shell: bash
+        env:
+          HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_UPDATER_KEY" = "true" ]; then
+            echo 'args=--target ${{ matrix.rust_target }} --config {"bundle":{"createUpdaterArtifacts":true}}' >> "$GITHUB_OUTPUT"
+          else
+            echo 'args=--target ${{ matrix.rust_target }}' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build & Publish GitHub Release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Tauri Minisign updater signing (Phase 1 required for auto-update verification)
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # Optional Phase 2 Apple Developer notarization hooks (leave empty for ad-hoc Phase 1)
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -79,10 +94,19 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
-          projectPath: src-tauri
+          projectPath: .
+          tauriScript: tauri
           tagName: v__VERSION__
           releaseName: "TelystaScribe v__VERSION__"
-          releaseBody: "请直接通过应用内「设置 → 检查远端更新」升级，或下载对应平台安装包。"
+          releaseBody: |
+            ## TelystaScribe v__VERSION__
+
+            Cross-platform desktop installers (PDFium runtime bundled):
+            - **macOS Apple Silicon**: `*_aarch64.dmg`
+            - **macOS Intel**: `*_x64.dmg`
+            - **Windows x64**: `*_x64-setup.exe` / `*_x64_en-US.msi`
+
+            > **macOS note**: First launch of an unsigned/ad-hoc build may require right-click → Open or `xattr -cr /Applications/TelystaScribe.app`.
           releaseDraft: false
           prerelease: false
-          args: ${{ matrix.args }}
+          args: ${{ steps.build_args.outputs.args }}

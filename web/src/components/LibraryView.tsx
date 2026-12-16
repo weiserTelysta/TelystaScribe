@@ -7,9 +7,11 @@ import {
   Layers,
   Plus,
   RefreshCw,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { BOOK_PROFILE_PRESETS, PROFILE_SHORT_LABELS } from "../lib/profiles";
 import { Select } from "./ui/Select";
 import type { BookProfile, Direction, ProjectDetail, ProjectSummary } from "../lib/types";
 
@@ -21,12 +23,6 @@ interface Props {
   onOpenQueue: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
-
-const PROFILE_LABELS: Record<BookProfile, string> = {
-  historical: "历史文献",
-  classical_poetry: "古籍诗集",
-  modern_prose: "现代通识",
-};
 
 export function LibraryView({
   projects,
@@ -49,6 +45,22 @@ export function LibraryView({
     profile: BookProfile;
   } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmDeleteRoot, setConfirmDeleteRoot] = useState<string | null>(null);
+  const [deletingRoot, setDeletingRoot] = useState<string | null>(null);
+
+  const handleDeleteProject = async (item: ProjectSummary) => {
+    setDeletingRoot(item.root);
+    try {
+      await api.deleteProject(item.root);
+      setConfirmDeleteRoot(null);
+      onRefresh();
+      onNotify(`已删除项目「${item.title}」（原 PDF 文件未受影响）。`);
+    } catch (e) {
+      onNotify(String(e), true);
+    } finally {
+      setDeletingRoot(null);
+    }
+  };
 
   const pickPdf = async () => {
     try {
@@ -292,11 +304,10 @@ export function LibraryView({
                     setPdfDraft({ ...pdfDraft, profile: v as BookProfile })
                   }
                   className="w-full py-1.5"
-                  options={[
-                    { value: "historical", label: "历史文献（多级标题 / 严格注记 / 表格）" },
-                    { value: "classical_poetry", label: "古籍诗集（五七言分行 / 圈号集注）" },
-                    { value: "modern_prose", label: "现代通识（纯 Markdown 结构）" },
-                  ]}
+                  options={BOOK_PROFILE_PRESETS.map((p) => ({
+                    value: p.value,
+                    label: p.label,
+                  }))}
                 />
               </label>
               <div className="flex items-end justify-end gap-2">
@@ -351,11 +362,10 @@ export function LibraryView({
                     setBlankDraft({ ...blankDraft, profile: v as BookProfile })
                   }
                   className="w-full py-1.5"
-                  options={[
-                    { value: "historical", label: "历史文献" },
-                    { value: "classical_poetry", label: "古籍诗集" },
-                    { value: "modern_prose", label: "现代通识" },
-                  ]}
+                  options={BOOK_PROFILE_PRESETS.map((p) => ({
+                    value: p.value,
+                    label: p.label,
+                  }))}
                 />
               </label>
               <div className="flex items-end justify-end gap-2">
@@ -420,19 +430,60 @@ export function LibraryView({
                         {item.title}
                       </h3>
                       <p className="mt-0.5 truncate text-xs text-[#547063]">
-                        {item.author || "未填作者"} · {PROFILE_LABELS[item.profile] ?? item.profile}
+                        {item.author || "未填作者"} · {PROFILE_SHORT_LABELS[item.profile] ?? item.profile}
                       </p>
                     </div>
-                    <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                        item.source_kind === "standalone"
-                          ? "bg-[#e7eef5] text-[#264b70]"
-                          : "bg-[#e6f1ec] text-[#1f5d4b]"
-                      }`}
-                    >
-                      {item.source_kind === "standalone" ? "独立 EPUB" : "扫描 OCR"}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          item.source_kind === "standalone"
+                            ? "bg-[#e7eef5] text-[#264b70]"
+                            : "bg-[#e6f1ec] text-[#1f5d4b]"
+                        }`}
+                      >
+                        {item.source_kind === "standalone" ? "独立 EPUB" : "扫描 OCR"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmDeleteRoot(
+                            confirmDeleteRoot === item.root ? null : item.root
+                          );
+                        }}
+                        className="rounded p-1 text-[#8ba095] opacity-75 transition hover:bg-[#fceee9] hover:text-[#a63420] hover:opacity-100"
+                        title="删除项目（不删除原 PDF 文件）"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
+
+                  {confirmDeleteRoot === item.root && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="mt-2.5 flex items-center justify-between gap-2 rounded-md border border-[#e5c2b8] bg-[#fdf2ef] px-2.5 py-1.5 text-[11px] text-[#8f2e1c]"
+                    >
+                      <span>仅删除项目目录，保留原 PDF？</span>
+                      <div className="flex shrink-0 gap-1">
+                        <button
+                          type="button"
+                          disabled={deletingRoot === item.root}
+                          onClick={() => void handleDeleteProject(item)}
+                          className="rounded bg-[#a63420] px-2 py-0.5 font-medium text-white hover:bg-[#8a2918] disabled:opacity-50"
+                        >
+                          {deletingRoot === item.root ? "删除中…" : "确认删除"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteRoot(null)}
+                          className="rounded border border-[#dfb8ad] bg-white px-2 py-0.5 text-[#547063] hover:bg-[#f7f7f7]"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="mt-4">
                     <div className="flex justify-between text-xs text-[#547063]">

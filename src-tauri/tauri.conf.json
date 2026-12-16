@@ -27,7 +27,10 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "createUpdaterArtifacts": true,
+    "createUpdaterArtifacts": false,
+    "resources": [
+      "resources/*"
+    ],
     "icon": [
       "icons/icon.icns",
       "icons/icon.ico",

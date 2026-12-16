@@ -12,6 +12,7 @@ import {
 import { api } from "../lib/api";
 import { Select } from "./ui/Select";
 import type {
+  AiConfigSnapshot,
   AiProofreadProgressEvent,
   BlockOverride,
   ProjectDetail,
@@ -60,12 +61,37 @@ export function AiAssistantDrawer({
 
   const [structBusy, setStructBusy] = useState(false);
   const [structSuggestions, setStructSuggestions] = useState<StructureSuggestion[]>([]);
+  const [aiSnapshot, setAiSnapshot] = useState<AiConfigSnapshot | null>(null);
 
   useEffect(() => {
     if (open) {
       setTab(stage === "studio" ? "structure" : "proofread");
+      void api.getAiConfig().then(setAiSnapshot).catch(() => {});
     }
   }, [open, stage]);
+
+  const switchActiveAiProvider = async (providerId: string) => {
+    if (!aiSnapshot) return;
+    const prov = aiSnapshot.providers.find((p) => p.config.id === providerId)?.config;
+    if (!prov) return;
+    const target = { provider_id: prov.id, model: prov.default_model };
+    try {
+      await api.saveAiConfig({
+        providers: aiSnapshot.providers.map((p) => p.config),
+        roles: {
+          ...aiSnapshot.roles,
+          proofread: target,
+          structure: target,
+        },
+        ocr: aiSnapshot.ocr,
+      });
+      const fresh = await api.getAiConfig();
+      setAiSnapshot(fresh);
+      onNotify(`已切换当前 AI 为 ${prov.name}（${prov.default_model}）。`);
+    } catch (e) {
+      onNotify(String(e), true);
+    }
+  };
 
   const reviewState = project.review_state;
   const bookAiRunning = bookAiProgress !== null && !bookAiProgress.finished;
@@ -384,6 +410,26 @@ export function AiAssistantDrawer({
           </button>
         </div>
       </div>
+
+      {/* Saved AI Quick Switcher */}
+      {aiSnapshot && aiSnapshot.providers.length > 0 && (
+        <div className="flex items-center justify-between gap-2 border-b border-[#d5dfd8] bg-[#f8fbf9] px-4 py-1.5 text-[11px]">
+          <span className="shrink-0 text-[#547063]">当前 AI</span>
+          <Select
+            value={
+              aiSnapshot.roles.proofread?.provider_id ??
+              aiSnapshot.providers[0]?.config.id ??
+              ""
+            }
+            onChange={(pid) => void switchActiveAiProvider(pid)}
+            className="flex-1"
+            options={aiSnapshot.providers.map((p) => ({
+              value: p.config.id,
+              label: `${p.config.name} · ${p.config.default_model || "未填模型"}`,
+            }))}
+          />
+        </div>
+      )}
 
       {/* Mode Switcher Tabs */}
       <div className="grid grid-cols-2 border-b border-[#d5dfd8] bg-white text-xs">

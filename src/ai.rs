@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 const CONFIG_FILE: &str = "ai-config.json";
 const KEYRING_SERVICE: &str = "TelystaScribe";
 const PADDLE_ACCOUNT: &str = "PaddleOCR AI Studio";
+const CUSTOM_OCR_ACCOUNT: &str = "Custom OCR API";
 const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 const AI_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -73,6 +74,7 @@ pub struct RoleBindings {
 pub enum OcrEngineKind {
     PaddleOcr,
     AiVision,
+    CustomHttp,
 }
 
 impl Default for OcrEngineKind {
@@ -93,6 +95,12 @@ pub struct OcrConfig {
     pub vision_provider_id: Option<String>,
     #[serde(default)]
     pub vision_model: Option<String>,
+    #[serde(default = "default_custom_ocr_url")]
+    pub custom_url: String,
+    #[serde(default = "default_custom_ocr_model")]
+    pub custom_model: String,
+    #[serde(default = "default_custom_auth_header")]
+    pub custom_auth_header: String,
 }
 
 fn default_paddle_url() -> String {
@@ -103,6 +111,18 @@ fn default_paddle_model() -> String {
     "PaddleOCR-VL-1.8".into()
 }
 
+fn default_custom_ocr_url() -> String {
+    "https://api.mistral.ai/v1/ocr".into()
+}
+
+fn default_custom_ocr_model() -> String {
+    "mistral-ocr-latest".into()
+}
+
+fn default_custom_auth_header() -> String {
+    "bearer".into()
+}
+
 impl Default for OcrConfig {
     fn default() -> Self {
         Self {
@@ -111,6 +131,9 @@ impl Default for OcrConfig {
             paddle_model: default_paddle_model(),
             vision_provider_id: None,
             vision_model: None,
+            custom_url: default_custom_ocr_url(),
+            custom_model: default_custom_ocr_model(),
+            custom_auth_header: default_custom_auth_header(),
         }
     }
 }
@@ -333,6 +356,27 @@ pub fn read_paddle_key() -> Result<String, String> {
 
 pub fn has_paddle_key() -> bool {
     read_paddle_key().is_ok()
+}
+
+pub fn save_custom_ocr_key(key: &str) -> Result<(), String> {
+    let clean = sanitize_secret(key);
+    if clean.is_empty() || clean.len() > 8192 || !clean.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("自定义 OCR API Key 格式无效。".into());
+    }
+    keyring_entry(CUSTOM_OCR_ACCOUNT)?
+        .set_password(&clean)
+        .map_err(|e| format!("保存自定义 OCR 凭据失败。{e}"))
+}
+
+pub fn read_custom_ocr_key() -> Option<String> {
+    keyring_entry(CUSTOM_OCR_ACCOUNT)
+        .and_then(|e| e.get_password().map_err(|err| err.to_string()))
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+}
+
+pub fn has_custom_ocr_key() -> bool {
+    read_custom_ocr_key().is_some()
 }
 
 fn provider_account(provider_id: &str) -> String {
@@ -738,6 +782,102 @@ pub fn ocr_page_with_vision(
         return Ok(inner.trim().to_owned());
     }
     Ok(trimmed.to_owned())
+}
+
+/// Calls a generic third-party or self-hosted HTTP OCR API (supports Mistral OCR `/v1/ocr`
+/// as well as custom JSON OCR servers returning `markdown`, `text`, `pages[].markdown`, etc.).
+pub fn ocr_page_with_custom_http(
+    cfg: &OcrConfig,
+    page: u32,
+    image_png: &[u8],
+) -> Result<String, String> {
+    let url = cfg.custom_url.trim();
+    if url.is_empty() {
+        return Err("请先在「设置 → OCR 接口」中填写自定义 OCR 的 Endpoint URL。".into());
+    }
+    let client = http_client(url)?;
+    let b64 = base64_encode(image_png);
+    let data_url = format!("data:image/png;base64,{b64}");
+    let model = cfg.custom_model.trim();
+    let is_mistral = url.contains("mistral.ai") || model.starts_with("mistral-ocr");
+    let payload = if is_mistral {
+        serde_json::json!({
+            "model": if model.is_empty() { "mistral-ocr-latest" } else { model },
+            "document": {
+                "type": "image_url",
+                "image_url": data_url
+            }
+        })
+    } else {
+        serde_json::json!({
+            "model": model,
+            "page": page,
+            "image": data_url,
+            "image_base64": b64,
+            "document": {
+                "type": "image_url",
+                "image_url": data_url
+            }
+        })
+    };
+
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    if let Some(key) = read_custom_ocr_key() {
+        match cfg.custom_auth_header.as_str() {
+            "none" => {}
+            "x-api-key" => {
+                let mut hv = HeaderValue::from_str(&key).map_err(|_| "OCR Key 含非法字符。")?;
+                hv.set_sensitive(true);
+                headers.insert("x-api-key", hv);
+            }
+            _ => {
+                let mut hv = HeaderValue::from_str(&format!("Bearer {key}"))
+                    .map_err(|_| "OCR Key 含非法字符。")?;
+                hv.set_sensitive(true);
+                headers.insert(AUTHORIZATION, hv);
+            }
+        }
+    }
+
+    let body = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
+    let bytes = read_limited(
+        client
+            .post(url)
+            .headers(headers)
+            .body(body)
+            .send()
+            .map_err(|e| format!("自定义 OCR 请求失败：{e}"))?,
+    )?;
+    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+        if let Some(pages) = val["pages"].as_array() {
+            let joined: Vec<&str> = pages
+                .iter()
+                .filter_map(|p| p["markdown"].as_str().or_else(|| p["text"].as_str()))
+                .collect();
+            if !joined.is_empty() {
+                return Ok(joined.join("\n\n").trim().to_owned());
+            }
+        }
+        for candidate in [
+            val["markdown"].as_str(),
+            val["text"].as_str(),
+            val["content"].as_str(),
+            val["data"]["markdown"].as_str(),
+            val["data"]["text"].as_str(),
+            val["result"]["markdown"].as_str(),
+            val["result"]["text"].as_str(),
+            val["choices"][0]["message"]["content"].as_str(),
+        ] {
+            if let Some(s) = candidate {
+                return Ok(s.trim().to_owned());
+            }
+        }
+        return Err("自定义 OCR 接口返回了 JSON，但未找到 markdown/text/pages 字段。".into());
+    }
+    String::from_utf8(bytes)
+        .map(|s| s.trim().to_owned())
+        .map_err(|_| "自定义 OCR 响应不是有效的 UTF-8 文本。".into())
 }
 
 pub fn page_visually_suspect(text: &str, reasons: &[String]) -> Option<String> {

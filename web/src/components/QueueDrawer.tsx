@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   FolderOpen,
@@ -33,6 +33,15 @@ export function QueueDrawer({
   onRefreshQueue,
 }: Props) {
   const [newDirection, setNewDirection] = useState<Direction>("Horizontal");
+
+  useEffect(() => {
+    if (!openDrawer) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openDrawer, onClose]);
 
   if (!openDrawer) return null;
 
@@ -92,8 +101,14 @@ export function QueueDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-black/25">
-      <div className="flex h-full w-full max-w-2xl flex-col bg-[#f4f6f2] shadow-2xl">
+    <div
+      className="fixed inset-0 z-40 flex justify-end bg-black/25"
+      onClick={onClose}
+    >
+      <div
+        className="flex h-full w-full max-w-2xl flex-col bg-[#f4f6f2] shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between border-b border-[#d5dfd8] bg-[#fafbf8] px-5 py-3.5">
           <div>
             <h2 className="text-base font-semibold text-[#173c30]">

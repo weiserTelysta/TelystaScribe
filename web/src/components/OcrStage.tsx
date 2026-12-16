@@ -31,9 +31,9 @@ export function OcrStage({
 }: Props) {
   const [chunks, setChunks] = useState<ChunkStatus[]>([]);
   const [limit, setLimit] = useState(4);
-  const [engineChoice, setEngineChoice] = useState<"default" | "paddle_ocr" | "ai_vision">(
-    "default"
-  );
+  const [engineChoice, setEngineChoice] = useState<
+    "default" | "ai_vision" | "custom_http" | "paddle_ocr"
+  >("default");
   const running = ocrProgress !== null && !ocrProgress.finished;
 
   const loadChunks = async () => {
@@ -64,7 +64,7 @@ export function OcrStage({
   const pauseOcr = async () => {
     try {
       await api.pauseProjectOcr(project.root);
-      onNotify("已发出暂停信号，等待当前进行中的批次保存完毕。");
+      onNotify("已立即中止 OCR 轮询并保留已完成页与云端回执。");
     } catch (e) {
       onNotify(String(e), true);
     }
@@ -130,8 +130,9 @@ export function OcrStage({
                 onChange={(v) => setEngineChoice(v as typeof engineChoice)}
                 options={[
                   { value: "default", label: "跟随全局设置" },
-                  { value: "paddle_ocr", label: "PaddleOCR-VL-1.8" },
-                  { value: "ai_vision", label: "AI 多模态视觉 OCR" },
+                  { value: "ai_vision", label: "AI 视觉模型 OCR" },
+                  { value: "custom_http", label: "自定义 HTTP OCR" },
+                  { value: "paddle_ocr", label: "PaddleOCR 版面协议" },
                 ]}
               />
             </label>

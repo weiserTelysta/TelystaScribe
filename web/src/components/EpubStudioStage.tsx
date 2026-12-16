@@ -30,6 +30,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { BOOK_PROFILE_PRESETS } from "../lib/profiles";
 import { Select } from "./ui/Select";
 import type {
   BlockOverride,
@@ -894,18 +895,29 @@ window.addEventListener("message", function(ev) {
                 ))}
 
                 <label className="block">
-                  <span className="text-[11px] text-[#547063]">排版模板</span>
+                  <span className="text-[11px] text-[#547063]">排版模板（切换后自动套用推荐字体/行距/排向）</span>
                   <Select
                     value={studio.meta.profile}
-                    onChange={(v) =>
-                      void saveMeta({ ...studio.meta, profile: v as BookProfile })
-                    }
+                    onChange={(v) => {
+                      const nextProfile = v as BookProfile;
+                      const preset = BOOK_PROFILE_PRESETS.find((p) => p.value === nextProfile);
+                      if (preset) {
+                        setPreviewVertical(preset.writing_mode === "Vertical");
+                        void saveMeta({
+                          ...studio.meta,
+                          profile: nextProfile,
+                          writing_mode: preset.writing_mode,
+                          typography: { ...preset.typography },
+                        });
+                      } else {
+                        void saveMeta({ ...studio.meta, profile: nextProfile });
+                      }
+                    }}
                     className="mt-0.5 w-full"
-                    options={[
-                      { value: "historical", label: "历史文献" },
-                      { value: "classical_poetry", label: "古籍诗集" },
-                      { value: "modern_prose", label: "现代通识" },
-                    ]}
+                    options={BOOK_PROFILE_PRESETS.map((p) => ({
+                      value: p.value,
+                      label: p.shortLabel,
+                    }))}
                   />
                 </label>
 

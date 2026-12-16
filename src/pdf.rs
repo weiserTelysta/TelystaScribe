@@ -18,9 +18,16 @@ fn engine() -> Result<&'static Pdfium, String> {
             let paths = [
                 std::env::var_os("TELYSTA_PDFIUM_PATH").map(Into::into),
                 Some(directory.join(&filename)),
+                Some(directory.join("resources").join(&filename)),
                 directory
                     .parent()
-                    .map(|parent| parent.join("Frameworks").join(filename)),
+                    .map(|parent| parent.join("Frameworks").join(&filename)),
+                directory
+                    .parent()
+                    .map(|parent| parent.join("Resources").join(&filename)),
+                directory
+                    .parent()
+                    .map(|parent| parent.join("Resources").join("resources").join(&filename)),
                 // Cargo test executables live one level deeper, under deps/.
                 directory
                     .parent()

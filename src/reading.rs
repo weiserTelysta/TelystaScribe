@@ -7,8 +7,36 @@ use std::path::PathBuf;
 pub enum BookProfile {
     #[default]
     Historical,
+    AcademicMonograph,
     ClassicalPoetry,
+    ClassicalVertical,
+    LiteraryFiction,
+    BilingualEdition,
     ModernProse,
+}
+
+impl BookProfile {
+    pub fn uses_modern_markdown_only(self) -> bool {
+        matches!(self, Self::ModernProse | Self::BilingualEdition)
+    }
+
+    pub fn enables_poetry_heuristics(self) -> bool {
+        matches!(self, Self::ClassicalPoetry)
+    }
+
+    pub fn enables_strict_verse(self) -> bool {
+        matches!(self, Self::Historical | Self::ClassicalVertical | Self::AcademicMonograph)
+    }
+
+    pub fn enables_note_markers(self) -> bool {
+        matches!(
+            self,
+            Self::Historical
+                | Self::AcademicMonograph
+                | Self::ClassicalPoetry
+                | Self::ClassicalVertical
+        )
+    }
 }
 
 #[derive(Default, Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,7 +360,7 @@ fn is_title_candidate(text: &str) -> bool {
 fn classify<'a>(texts: &[&'a str], index: usize, profile: BookProfile) -> Kind<'a> {
     let text = texts[index];
     let heading = text.trim_start_matches('#').trim();
-    if profile != BookProfile::ModernProse && note_heading(heading) {
+    if profile.enables_note_markers() && note_heading(heading) {
         return Kind::NoteHeading;
     }
     if !heading.contains('\n')
@@ -341,27 +369,28 @@ fn classify<'a>(texts: &[&'a str], index: usize, profile: BookProfile) -> Kind<'
         let level = markdown_heading_level(text).unwrap_or(level);
         return Kind::Heading(level);
     }
-    if profile != BookProfile::ModernProse
+    if !profile.uses_modern_markdown_only()
+        && profile != BookProfile::LiteraryFiction
         && let Some(lines) = verse_lines(text)
     {
         let next = texts.get(index + 1);
         let previous = index.checked_sub(1).and_then(|i| texts.get(i));
-        let allow = match profile {
-            BookProfile::ClassicalPoetry => {
-                lines.len() >= 4
-                    || next.is_some_and(|s| {
-                        verse_lines(s).is_some() || note_heading(s.trim_start_matches('#').trim())
-                    })
-                    || previous.is_some_and(|s| verse_lines(s).is_some())
-            }
-            BookProfile::Historical => lines.len() >= 4,
-            BookProfile::ModernProse => false,
+        let allow = if profile.enables_poetry_heuristics() {
+            lines.len() >= 4
+                || next.is_some_and(|s| {
+                    verse_lines(s).is_some() || note_heading(s.trim_start_matches('#').trim())
+                })
+                || previous.is_some_and(|s| verse_lines(s).is_some())
+        } else if profile.enables_strict_verse() {
+            lines.len() >= 4
+        } else {
+            false
         };
         if allow {
             return Kind::Verse(lines);
         }
     }
-    if profile == BookProfile::ClassicalPoetry
+    if profile.enables_poetry_heuristics()
         && is_title_candidate(heading)
         && let Some(next) = texts.get(index + 1)
         && let Some(verse) = verse_lines(next)
@@ -507,7 +536,8 @@ pub fn page_blocks(page: &Page) -> Vec<&str> {
 }
 
 fn split_across_pages(left: &str, next: &Page, profile: BookProfile) -> bool {
-    if profile == BookProfile::ModernProse
+    if profile.uses_modern_markdown_only()
+        || profile == BookProfile::LiteraryFiction
         || next.boundary == Boundary::Separate
         || left.ends_with(LINE_ENDS)
         || left.is_empty()
@@ -647,7 +677,7 @@ pub fn sections_with_options<'a>(
 
             // Carefully manage note scope so prose books never get permanently trapped in notes.
             let is_marker_note =
-                profile != BookProfile::ModernProse && note_marker(text).is_some();
+                profile.enables_note_markers() && note_marker(text).is_some();
             if forced_paragraph {
                 in_note_section = false;
                 prev_was_inline_note = false;

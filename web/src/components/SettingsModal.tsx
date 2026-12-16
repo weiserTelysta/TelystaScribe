@@ -36,6 +36,7 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
   const [presets, setPresets] = useState<ProviderPreset[]>([]);
   const [snapshot, setSnapshot] = useState<AiConfigSnapshot | null>(null);
   const [paddleToken, setPaddleToken] = useState("");
+  const [customOcrKey, setCustomOcrKey] = useState("");
   const [selectedPresetId, setSelectedPresetId] = useState("deepseek");
   const [keyInputs, setKeyInputs] = useState<Record<string, string>>({});
   const [keyStatus, setKeyStatus] = useState<
@@ -68,6 +69,16 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
       void load();
     }
   }, [openModal]);
+
+  // Close settings modal on Escape
+  useEffect(() => {
+    if (!openModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openModal, onClose]);
 
   if (!openModal || !snapshot) return null;
 
@@ -258,9 +269,39 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
     }
   };
 
+  const setDefaultProvider = async (providerId: string) => {
+    const prov = snapshot.providers.find((p) => p.config.id === providerId)?.config;
+    if (!prov) return;
+    const target: RoleTarget = {
+      provider_id: prov.id,
+      model: prov.default_model,
+    };
+    await saveConfigObject(
+      buildConfig({
+        roles: {
+          ...snapshot.roles,
+          proofread: target,
+          structure: target,
+        },
+      })
+    );
+    showNotice(`已切换默认 AI 为 ${prov.name}（${prov.default_model || "未填模型"}）。`);
+  };
+
+  const activeDefaultProviderId =
+    snapshot.roles.proofread?.provider_id ??
+    snapshot.providers[0]?.config.id ??
+    "";
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4">
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-[#f4f6f2] shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-[#f4f6f2] shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between border-b border-[#d5dfd8] bg-[#fafbf8] px-5 py-3.5">
           <div>
             <h2 className="text-base font-semibold text-[#173c30]">
@@ -279,17 +320,18 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto p-5 text-xs">
-          {/* 1. Selectable OCR Engine */}
+          {/* 1. Vendor-Neutral Selectable OCR Engine */}
           <section className="rounded-lg border border-[#d5dfd8] bg-white p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold text-[#173c30]">
-                1. 默认 OCR 识别引擎（支持切换 PaddleOCR 或多模态 AI 视觉 OCR）
+                1. OCR 识别接口（不绑定单一厂商，支持自定义 HTTP / 多模态 AI / PaddleOCR 协议）
               </span>
-              <div className="inline-flex rounded border border-[#c6d4cb] bg-[#f4f7f5] p-0.5">
+              <div className="inline-flex flex-wrap rounded border border-[#c6d4cb] bg-[#f4f7f5] p-0.5">
                 {(
                   [
-                    ["paddle_ocr", "PaddleOCR-VL-1.8（推荐版面解析）"],
-                    ["ai_vision", "AI 多模态视觉 OCR（使用已配置 AI 模型）"],
+                    ["ai_vision", "AI 视觉模型 OCR"],
+                    ["custom_http", "自定义 HTTP OCR"],
+                    ["paddle_ocr", "PaddleOCR 版面协议"],
                   ] as [OcrEngineKind, string][]
                 ).map(([kind, label]) => (
                   <button
@@ -308,18 +350,66 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
             </div>
 
             {snapshot.ocr.engine === "paddle_ocr" ? (
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between text-[11px] text-[#547063]">
-                  <span>百度 AI Studio 异步版面识别接口（支持自动拆批、插图提取、脚注定位与断点续跑）</span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 ${
-                      snapshot.paddle_saved
-                        ? "bg-[#e3f2eb] text-[#1c5e4b]"
-                        : "bg-[#f4eee3] text-[#8a5d17]"
-                    }`}
-                  >
-                    {snapshot.paddle_saved ? "Token 已存入系统凭据库" : "未配置 Token"}
+              <div className="space-y-2.5 rounded-md border border-[#dce6df] bg-[#fafbf9] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#547063]">
+                  <span>
+                    异步版面解析协议（兼容百度 AI Studio、自建 PaddleOCR Server 或第三方兼容接口，本地接口可不填 Token）
                   </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void updateOcr({
+                          paddle_url: "https://paddleocr.aistudio-app.com/api/v2/ocr/jobs",
+                          paddle_model: "PaddleOCR-VL-1.8",
+                        })
+                      }
+                      className="rounded border border-[#c6d4cb] bg-white px-2 py-0.5 text-[10px] hover:bg-[#edf3ee]"
+                    >
+                      填入 AI Studio
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void updateOcr({
+                          paddle_url: "http://127.0.0.1:8080/api/v2/ocr/jobs",
+                          paddle_model: "PaddleOCR-VL-1.8",
+                        })
+                      }
+                      className="rounded border border-[#c6d4cb] bg-white px-2 py-0.5 text-[10px] hover:bg-[#edf3ee]"
+                    >
+                      填入本地自建
+                    </button>
+                    <span
+                      className={`rounded-full px-2 py-0.5 ${
+                        snapshot.paddle_saved
+                          ? "bg-[#e3f2eb] text-[#1c5e4b]"
+                          : "bg-[#f4eee3] text-[#8a5d17]"
+                      }`}
+                    >
+                      {snapshot.paddle_saved ? "Token 已存入凭据库" : "未存 Token"}
+                    </span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+                  <label className="block md:col-span-2">
+                    <span className="text-[11px] text-[#547063]">API Endpoint URL</span>
+                    <input
+                      value={snapshot.ocr.paddle_url}
+                      onChange={(e) => void updateOcr({ paddle_url: e.target.value })}
+                      placeholder="https://... 或 http://127.0.0.1:8080/api/v2/ocr/jobs"
+                      className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] text-[#547063]">模型名</span>
+                    <input
+                      value={snapshot.ocr.paddle_model}
+                      onChange={(e) => void updateOcr({ paddle_model: e.target.value })}
+                      placeholder="PaddleOCR-VL-1.8"
+                      className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
+                    />
+                  </label>
                 </div>
                 <div className="flex gap-2">
                   <input
@@ -332,14 +422,14 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                           await api.savePaddleKey(paddleToken);
                           setPaddleToken("");
                           await load();
-                          showNotice("PaddleOCR Access Token 已存入系统凭据库。");
+                          showNotice("OCR Access Token 已存入系统凭据库。");
                         } catch (err) {
                           showNotice(String(err), false);
                         }
                       }
                     }}
-                    placeholder="粘贴百度 AI Studio Access Token"
-                    className="flex-1 rounded border border-[#c6d4cb] px-2.5 py-1.5"
+                    placeholder="粘贴 Access Token（本地免鉴权服务可留空）"
+                    className="flex-1 rounded border border-[#c6d4cb] bg-white px-2.5 py-1.5"
                   />
                   <button
                     disabled={!paddleToken.trim()}
@@ -348,7 +438,106 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                         await api.savePaddleKey(paddleToken);
                         setPaddleToken("");
                         await load();
-                        showNotice("PaddleOCR Access Token 已存入系统凭据库。");
+                        showNotice("OCR Access Token 已存入系统凭据库。");
+                      } catch (e) {
+                        showNotice(String(e), false);
+                      }
+                    }}
+                    className="rounded bg-[#1f5d4b] px-3.5 py-1.5 font-medium text-white hover:bg-[#184b3c] disabled:opacity-40"
+                  >
+                    保存凭据
+                  </button>
+                </div>
+              </div>
+            ) : snapshot.ocr.engine === "custom_http" ? (
+              <div className="space-y-2.5 rounded-md border border-[#dce6df] bg-[#fafbf9] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#547063]">
+                  <span>
+                    通用 REST OCR 接口（原生兼容 Mistral OCR `/v1/ocr`、MinerU / Doc2X 网关或自建 HTTP OCR 服务，自动提取 markdown/text/pages）
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void updateOcr({
+                          custom_url: "https://api.mistral.ai/v1/ocr",
+                          custom_model: "mistral-ocr-latest",
+                          custom_auth_header: "bearer",
+                        })
+                      }
+                      className="rounded border border-[#c6d4cb] bg-white px-2 py-0.5 text-[10px] hover:bg-[#edf3ee]"
+                    >
+                      填入 Mistral OCR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void updateOcr({
+                          custom_url: "http://127.0.0.1:8000/ocr",
+                          custom_model: "",
+                          custom_auth_header: "none",
+                        })
+                      }
+                      className="rounded border border-[#c6d4cb] bg-white px-2 py-0.5 text-[10px] hover:bg-[#edf3ee]"
+                    >
+                      填入本地服务
+                    </button>
+                    <span
+                      className={`rounded-full px-2 py-0.5 ${
+                        snapshot.custom_ocr_saved
+                          ? "bg-[#e3f2eb] text-[#1c5e4b]"
+                          : "bg-[#f4eee3] text-[#8a5d17]"
+                      }`}
+                    >
+                      {snapshot.custom_ocr_saved ? "Key 已存入凭据库" : "未存 Key"}
+                    </span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+                  <label className="block md:col-span-2">
+                    <span className="text-[11px] text-[#547063]">Endpoint URL</span>
+                    <input
+                      value={snapshot.ocr.custom_url}
+                      onChange={(e) => void updateOcr({ custom_url: e.target.value })}
+                      placeholder="https://api.mistral.ai/v1/ocr 或 http://127.0.0.1:8000/ocr"
+                      className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] text-[#547063]">模型名（可选）</span>
+                    <input
+                      value={snapshot.ocr.custom_model}
+                      onChange={(e) => void updateOcr({ custom_model: e.target.value })}
+                      placeholder="mistral-ocr-latest"
+                      className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
+                    />
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select
+                    value={snapshot.ocr.custom_auth_header || "bearer"}
+                    onChange={(v) => void updateOcr({ custom_auth_header: v })}
+                    options={[
+                      { value: "bearer", label: "Authorization: Bearer" },
+                      { value: "x-api-key", label: "X-API-Key 请求头" },
+                      { value: "none", label: "无需认证（本地）" },
+                    ]}
+                  />
+                  <input
+                    type="password"
+                    value={customOcrKey}
+                    onChange={(e) => setCustomOcrKey(e.target.value)}
+                    placeholder="粘贴自定义 OCR 接口 API Key（免鉴权可留空）"
+                    className="flex-1 rounded border border-[#c6d4cb] bg-white px-2.5 py-1.5"
+                  />
+                  <button
+                    disabled={!customOcrKey.trim()}
+                    onClick={async () => {
+                      try {
+                        await api.saveCustomOcrKey(customOcrKey);
+                        setCustomOcrKey("");
+                        await load();
+                        showNotice("自定义 OCR API Key 已存入系统凭据库。");
                       } catch (e) {
                         showNotice(String(e), false);
                       }
@@ -362,7 +551,7 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
             ) : (
               <div className="space-y-2.5 rounded-md border border-[#dce6df] bg-[#fafbf9] p-3">
                 <p className="text-[11px] text-[#547063]">
-                  使用下方已配置的任意多模态 AI 服务商（如 Gemini 2.5 Flash/Pro、Claude、GPT-4o、Qwen-VL、GLM-4V 或本地 Ollama 视觉模型）逐页渲染扫描图并转录为 Markdown，无需百度 AI Studio Token。
+                  使用下方已配置的任意多模态 AI 服务商（如 Gemini 2.5 Flash/Pro、Claude、GPT-4o、Qwen-VL、GLM-4V、硅基流动或本地 Ollama 视觉模型）逐页渲染扫描图并转录为 Markdown。
                 </p>
                 <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
                   <label className="block">
@@ -381,7 +570,7 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                       }}
                       className="mt-0.5 w-full"
                       options={[
-                        { value: "", label: "（复用下方「破损疑页看图复核」绑定）" },
+                        { value: "", label: "（复用下方多模态看图模型）" },
                         ...snapshot.providers.map((p) => ({
                           value: p.config.id,
                           label: p.config.name,
@@ -426,6 +615,25 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                 </button>
               </div>
             </div>
+
+            {snapshot.providers.length > 0 && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#cfe0d6] bg-[#edf6f1] px-3 py-2">
+                <span className="font-medium text-[#173c30]">
+                  当前默认使用的已保存 AI：
+                </span>
+                <div className="flex items-center gap-2">
+                  <Select
+                    value={activeDefaultProviderId}
+                    onChange={(pid) => void setDefaultProvider(pid)}
+                    className="min-w-52"
+                    options={snapshot.providers.map((p) => ({
+                      value: p.config.id,
+                      label: `${p.config.name} (${p.config.default_model || "未填模型"})`,
+                    }))}
+                  />
+                </div>
+              </div>
+            )}
 
             {snapshot.providers.length === 0 ? (
               <p className="py-4 text-center text-[#547063]">

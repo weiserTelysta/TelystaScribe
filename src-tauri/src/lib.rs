@@ -7,14 +7,14 @@ use std::sync::{Arc, Condvar, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use telysta_scribe::{
     ai::{
-        self, AiConfig, ConnectionCheck, ProviderConfig, ProviderPreset, RoleTarget,
+        self, AiConfig, ConnectionCheck, OcrEngineKind, ProviderConfig, ProviderPreset, RoleTarget,
         StructureSuggestion,
     },
     book::{
         self, BlockSummary, BookMeta, ChapterSummary, CompiledPreview, PreflightReport,
         ReviewState, StandaloneChapter, StructureConfig,
     },
-    epub, pdf,
+    epub, paddle, pdf,
     production::{self, Direction, Output},
     project::{self, ChunkStatus, Progress, Project, ProjectSummary, SearchMatch, ViewState},
     queue::{self, Plan, Queue, Status, Task},
@@ -183,6 +183,7 @@ struct AiConfigSnapshot {
     roles: ai::RoleBindings,
     ocr: ai::OcrConfig,
     paddle_saved: bool,
+    custom_ocr_saved: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -340,9 +341,12 @@ async fn create_ocr_project(
             .map_err(|e| e.to_string())?;
         let book = Project::create(folder.path(), source, count, pages, title.clone())?;
         let mut meta = book.book_meta();
+        meta.apply_profile_defaults(profile);
         meta.title = title.trim().to_owned();
-        meta.profile = profile;
         book.save_book_meta(&meta)?;
+        let mut view = book.view_state();
+        view.vertical = meta.writing_mode == Direction::Vertical;
+        let _ = book.save_view_state(&view);
         let _ = folder.keep();
         Ok(project_detail(&book))
     })
@@ -390,9 +394,12 @@ async fn create_blank_epub_project(
             None,
         )?;
         let mut meta = book.book_meta();
+        meta.apply_profile_defaults(profile);
         meta.author = author.trim().to_owned();
-        meta.profile = profile;
         book.save_book_meta(&meta)?;
+        let mut view = book.view_state();
+        view.vertical = meta.writing_mode == Direction::Vertical;
+        let _ = book.save_view_state(&view);
         let _ = folder.keep();
         Ok(project_detail(&book))
     })
@@ -416,6 +423,45 @@ async fn import_epub_project(
         Ok(project_detail(&book))
     })
     .await
+}
+
+#[tauri::command]
+fn delete_project(root: String, state: State<'_, AppState>) -> Result<(), String> {
+    let target = Path::new(&root)
+        .canonicalize()
+        .map_err(|_| "找不到该项目目录。".to_owned())?;
+    let projects_root = state
+        .data_dir
+        .join("projects")
+        .canonicalize()
+        .map_err(|_| "找不到本地书库目录。".to_owned())?;
+    if target.parent() != Some(projects_root.as_path()) || !target.is_dir() {
+        return Err("为保证安全，仅允许删除位于本地书库目录中的项目。".into());
+    }
+    if state.project_ocr_pauses.lock().unwrap().contains_key(&target) {
+        return Err("该项目正在执行 OCR 识别，请先点击「暂停识别」再删除。".into());
+    }
+    if state.ai_proofread_pauses.lock().unwrap().contains_key(&target) {
+        return Err("该项目正在执行 AI 校勘，请先停止校勘再删除。".into());
+    }
+    if let Ok(mut q_guard) = state.queue.lock()
+        && let Some(q) = q_guard.as_mut()
+    {
+        let _ = q.update(|plan| {
+            plan.tasks.retain(|t| t.root != target);
+        });
+    }
+    let last_file = state.data_dir.join("last-project");
+    if let Ok(raw) = fs::read_to_string(&last_file)
+        && Path::new(raw.trim())
+            .canonicalize()
+            .ok()
+            .as_deref()
+            == Some(target.as_path())
+    {
+        let _ = fs::remove_file(&last_file);
+    }
+    fs::remove_dir_all(&target).map_err(|e| format!("删除项目目录失败：{e}"))
 }
 
 #[tauri::command]
@@ -462,13 +508,14 @@ fn start_project_ocr(
         map.insert(canonical.clone(), pause.clone());
     }
     let ai_cfg = ai::load_config(&state.data_dir);
-    let use_vision_ocr = match engine_override.as_deref() {
-        Some("ai_vision") => true,
-        Some("paddle_ocr") => false,
-        _ => matches!(ai_cfg.ocr.engine, ai::OcrEngineKind::AiVision),
+    let engine = match engine_override.as_deref() {
+        Some("ai_vision") => OcrEngineKind::AiVision,
+        Some("custom_http") => OcrEngineKind::CustomHttp,
+        Some("paddle_ocr") => OcrEngineKind::PaddleOcr,
+        _ => ai_cfg.ocr.engine.clone(),
     };
 
-    if use_vision_ocr {
+    if matches!(engine, OcrEngineKind::AiVision) {
         let (provider, model) = resolve_vision_ocr_target(&ai_cfg).inspect_err(|_| {
             state.project_ocr_pauses.lock().unwrap().remove(&canonical);
         })?;
@@ -512,29 +559,89 @@ fn start_project_ocr(
         return Ok(());
     }
 
+    if matches!(engine, OcrEngineKind::CustomHttp) {
+        if ai_cfg.ocr.custom_url.trim().is_empty() {
+            state.project_ocr_pauses.lock().unwrap().remove(&canonical);
+            return Err("请先在「设置 → OCR 接口」中填写自定义 HTTP OCR 的 Endpoint URL。".into());
+        }
+        let ocr_cfg = ai_cfg.ocr.clone();
+        let root_str = canonical.to_string_lossy().into_owned();
+        let app_clone = app.clone();
+        std::thread::spawn(move || {
+            let total = book.pages.len() as u32;
+            let result = book.run_custom_http_ocr(&ocr_cfg, &pause, |progress: Progress| {
+                let _ = app_clone.emit(
+                    "ocr-progress",
+                    OcrProgressEvent {
+                        root: root_str.clone(),
+                        done: progress.done,
+                        total: progress.total,
+                        message: progress.message,
+                        finished: false,
+                        error: None,
+                    },
+                );
+            });
+            if let Some(st) = app_clone.try_state::<AppState>() {
+                st.project_ocr_pauses.lock().unwrap().remove(&canonical);
+            }
+            let (msg, err) = match result {
+                Ok(scheduler::Outcome::Complete) => ("自定义 OCR 识别已完成".into(), None),
+                Ok(scheduler::Outcome::Paused) => ("自定义 OCR 已暂停并保存已完成页".into(), None),
+                Err(e) => ("自定义 OCR 识别中断".into(), Some(e)),
+            };
+            let _ = app_clone.emit(
+                "ocr-progress",
+                OcrProgressEvent {
+                    root: root_str,
+                    done: book.completed_pages(),
+                    total,
+                    message: msg,
+                    finished: true,
+                    error: err,
+                },
+            );
+        });
+        return Ok(());
+    }
+
+    let endpoint = paddle::Endpoint {
+        jobs_url: ai_cfg.ocr.paddle_url.clone(),
+        model: ai_cfg.ocr.paddle_model.clone(),
+    }
+    .normalized();
+    let is_local_paddle = endpoint.jobs_url.starts_with("http://127.0.0.1")
+        || endpoint.jobs_url.starts_with("http://localhost")
+        || endpoint.jobs_url.starts_with("http://[::1]");
     let token = ai::read_paddle_key().ok();
-    if token.is_none() && !book.has_ocr_history() {
+    if token.is_none() && !is_local_paddle && !book.has_ocr_history() {
         state.project_ocr_pauses.lock().unwrap().remove(&canonical);
-        return Err("请先在「设置 → OCR 引擎与凭据」中保存 PaddleOCR Access Token，或改选 AI 多模态视觉 OCR。".into());
+        return Err("请先在「设置 → OCR 接口」中保存 OCR Access Token，或切换到 AI 视觉 OCR / 自定义 HTTP OCR。".into());
     }
     let limit = limit.unwrap_or(scheduler::DEFAULT_LIMIT);
     let root_str = canonical.to_string_lossy().into_owned();
     let app_clone = app.clone();
     std::thread::spawn(move || {
         let total = book.pages.len() as u32;
-        let result = book.run_ocr(token.as_deref(), limit, &pause, |progress: Progress| {
-            let _ = app_clone.emit(
-                "ocr-progress",
-                OcrProgressEvent {
-                    root: root_str.clone(),
-                    done: progress.done,
-                    total: progress.total,
-                    message: progress.message,
-                    finished: false,
-                    error: None,
-                },
-            );
-        });
+        let result = book.run_ocr_with_endpoint(
+            token.as_deref(),
+            &endpoint,
+            limit,
+            &pause,
+            |progress: Progress| {
+                let _ = app_clone.emit(
+                    "ocr-progress",
+                    OcrProgressEvent {
+                        root: root_str.clone(),
+                        done: progress.done,
+                        total: progress.total,
+                        message: progress.message,
+                        finished: false,
+                        error: None,
+                    },
+                );
+            },
+        );
         if let Some(st) = app_clone.try_state::<AppState>() {
             st.project_ocr_pauses.lock().unwrap().remove(&canonical);
         }
@@ -608,13 +715,14 @@ fn re_ocr_single_page(
 ) -> Result<(), String> {
     let book = Project::open(Path::new(&root))?;
     let ai_cfg = ai::load_config(&state.data_dir);
-    let use_vision = match engine_override.as_deref() {
-        Some("ai_vision") => true,
-        Some("paddle_ocr") => false,
-        _ => matches!(ai_cfg.ocr.engine, ai::OcrEngineKind::AiVision),
+    let engine = match engine_override.as_deref() {
+        Some("ai_vision") => OcrEngineKind::AiVision,
+        Some("custom_http") => OcrEngineKind::CustomHttp,
+        Some("paddle_ocr") => OcrEngineKind::PaddleOcr,
+        _ => ai_cfg.ocr.engine.clone(),
     };
     let root_str = book.root.to_string_lossy().into_owned();
-    if use_vision {
+    if matches!(engine, OcrEngineKind::AiVision) {
         let (provider, model) = resolve_vision_ocr_target(&ai_cfg)?;
         std::thread::spawn(move || {
             let total = book.pages.len() as u32;
@@ -649,10 +757,56 @@ fn re_ocr_single_page(
         });
         return Ok(());
     }
-    let token = ai::read_paddle_key()?;
+    if matches!(engine, OcrEngineKind::CustomHttp) {
+        let ocr_cfg = ai_cfg.ocr.clone();
+        std::thread::spawn(move || {
+            let total = book.pages.len() as u32;
+            let result = book.re_ocr_page_with_custom_http(page, &ocr_cfg, |progress| {
+                let _ = app.emit(
+                    "ocr-progress",
+                    OcrProgressEvent {
+                        root: root_str.clone(),
+                        done: progress.done,
+                        total: progress.total,
+                        message: progress.message,
+                        finished: false,
+                        error: None,
+                    },
+                );
+            });
+            let (msg, err) = match result {
+                Ok(()) => (format!("原第 {page} 页自定义 OCR 重识完成"), None),
+                Err(e) => (format!("原第 {page} 页自定义 OCR 重识失败"), Some(e)),
+            };
+            let _ = app.emit(
+                "ocr-progress",
+                OcrProgressEvent {
+                    root: root_str,
+                    done: book.completed_pages(),
+                    total,
+                    message: msg,
+                    finished: true,
+                    error: err,
+                },
+            );
+        });
+        return Ok(());
+    }
+    let endpoint = paddle::Endpoint {
+        jobs_url: ai_cfg.ocr.paddle_url.clone(),
+        model: ai_cfg.ocr.paddle_model.clone(),
+    }
+    .normalized();
+    let is_local = endpoint.jobs_url.starts_with("http://127.0.0.1")
+        || endpoint.jobs_url.starts_with("http://localhost")
+        || endpoint.jobs_url.starts_with("http://[::1]");
+    let token = ai::read_paddle_key().ok();
+    if token.is_none() && !is_local {
+        return Err("请先在「设置 → OCR 接口」中保存 OCR Access Token。".into());
+    }
     std::thread::spawn(move || {
         let total = book.pages.len() as u32;
-        let result = book.re_ocr_page(page, &token, |progress| {
+        let result = book.re_ocr_page_with_endpoint(page, token.as_deref(), &endpoint, |progress| {
             let _ = app.emit(
                 "ocr-progress",
                 OcrProgressEvent {
@@ -1532,6 +1686,7 @@ fn get_ai_config(state: State<'_, AppState>) -> AiConfigSnapshot {
         roles: config.roles,
         ocr: config.ocr,
         paddle_saved: ai::has_paddle_key(),
+        custom_ocr_saved: ai::has_custom_ocr_key(),
     }
 }
 
@@ -1553,6 +1708,11 @@ fn delete_provider_key(provider_id: String) -> Result<(), String> {
 #[tauri::command]
 fn save_paddle_key(token: String) -> Result<(), String> {
     ai::save_paddle_key(&token)
+}
+
+#[tauri::command]
+fn save_custom_ocr_key(key: String) -> Result<(), String> {
+    ai::save_custom_ocr_key(&key)
 }
 
 #[tauri::command]
@@ -2088,6 +2248,7 @@ pub fn run() {
             create_standalone_markdown_project,
             create_blank_epub_project,
             import_epub_project,
+            delete_project,
             get_chunk_statuses,
             reset_ocr_chunk,
             import_ocr_job_dir,
@@ -2135,6 +2296,7 @@ pub fn run() {
             save_provider_key,
             delete_provider_key,
             save_paddle_key,
+            save_custom_ocr_key,
             test_ai_provider,
             ai_proofread_page,
             start_book_ai_proofread,

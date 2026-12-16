@@ -75,6 +75,9 @@ fn schedule(
                 })
                 .collect::<Vec<_>>()
         });
+        if pause.load(Ordering::Acquire) {
+            return Ok(Outcome::Paused);
+        }
         let mut delay = 0;
         let mut retries = Vec::new();
         for (index, attempt, result) in completed {

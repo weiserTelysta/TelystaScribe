@@ -57,6 +57,7 @@ export const api = {
 
   importEpubProject: (epubPath: string) =>
     invoke<ProjectDetail>("import_epub_project", { epubPath }),
+  deleteProject: (root: string) => invoke<void>("delete_project", { root }),
 
   getChunkStatuses: (root: string) => invoke<ChunkStatus[]>("get_chunk_statuses", { root }),
   resetOcrChunk: (root: string, chunkIndex: number) =>
@@ -191,6 +192,7 @@ export const api = {
   deleteProviderKey: (providerId: string) =>
     invoke<void>("delete_provider_key", { providerId }),
   savePaddleKey: (token: string) => invoke<void>("save_paddle_key", { token }),
+  saveCustomOcrKey: (key: string) => invoke<void>("save_custom_ocr_key", { key }),
   testAiProvider: (provider: ProviderConfig) =>
     invoke<ConnectionCheck>("test_ai_provider", { provider }),
   aiProofreadPage: (

@@ -7,4 +7,7 @@
 /.env
 *.pdf
 /dist/
+/src-tauri/resources/*.dylib
+/src-tauri/resources/*.dll
+/src-tauri/resources/PDFium-LICENSE.txt
 .DS_Store

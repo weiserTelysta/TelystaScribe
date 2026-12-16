@@ -78,6 +78,78 @@ fn default_language() -> String {
     "zh-Hans".into()
 }
 
+impl BookMeta {
+    /// Applies recommended typography and writing mode defaults for a chosen typesetting preset.
+    pub fn apply_profile_defaults(&mut self, profile: BookProfile) {
+        self.profile = profile;
+        match profile {
+            BookProfile::Historical => {
+                self.writing_mode = Direction::Horizontal;
+                self.typography = Typography {
+                    font_preset: "songti".into(),
+                    line_height: 1.82,
+                    indent_em: 2.0,
+                    vertical_tcy: true,
+                };
+            }
+            BookProfile::AcademicMonograph => {
+                self.writing_mode = Direction::Horizontal;
+                self.typography = Typography {
+                    font_preset: "songti".into(),
+                    line_height: 1.75,
+                    indent_em: 2.0,
+                    vertical_tcy: true,
+                };
+            }
+            BookProfile::ClassicalPoetry => {
+                self.writing_mode = Direction::Horizontal;
+                self.typography = Typography {
+                    font_preset: "kaiti".into(),
+                    line_height: 1.9,
+                    indent_em: 2.0,
+                    vertical_tcy: true,
+                };
+            }
+            BookProfile::ClassicalVertical => {
+                self.writing_mode = Direction::Vertical;
+                self.typography = Typography {
+                    font_preset: "fangsong".into(),
+                    line_height: 1.95,
+                    indent_em: 2.0,
+                    vertical_tcy: true,
+                };
+            }
+            BookProfile::LiteraryFiction => {
+                self.writing_mode = Direction::Horizontal;
+                self.typography = Typography {
+                    font_preset: "songti".into(),
+                    line_height: 1.8,
+                    indent_em: 2.0,
+                    vertical_tcy: true,
+                };
+            }
+            BookProfile::BilingualEdition => {
+                self.writing_mode = Direction::Horizontal;
+                self.typography = Typography {
+                    font_preset: "songti".into(),
+                    line_height: 1.82,
+                    indent_em: 0.0,
+                    vertical_tcy: true,
+                };
+            }
+            BookProfile::ModernProse => {
+                self.writing_mode = Direction::Horizontal;
+                self.typography = Typography {
+                    font_preset: "heiti".into(),
+                    line_height: 1.72,
+                    indent_em: 0.0,
+                    vertical_tcy: true,
+                };
+            }
+        }
+    }
+}
+
 impl Default for BookMeta {
     fn default() -> Self {
         Self {
@@ -634,6 +706,24 @@ pub fn build_css(meta: &BookMeta, custom_css: &str) -> String {
     } else {
         ""
     };
+    let profile_css = match meta.profile {
+        BookProfile::AcademicMonograph => {
+            "h1, h2 { border-bottom: 1px solid #d4dcd6; padding-bottom: 0.25em; }\nblockquote { font-family: \"Kaiti SC\", \"STKaiti\", serif; font-size: 0.95em; }\n.notes { font-size: 0.87em; line-height: 1.65; border-top: 1px solid #d4dcd6; padding-top: 0.6em; margin-top: 1.4em; }"
+        }
+        BookProfile::ClassicalVertical => {
+            "h1, h2 { letter-spacing: 0.12em; }\nblockquote { border-inline-start-width: 1px; }\n.notes { font-size: 0.88em; }"
+        }
+        BookProfile::LiteraryFiction => {
+            "h1, h2 { text-align: center; margin-block: 1.8em 1.2em; letter-spacing: 0.08em; }\np { margin-block: 0.42em; }"
+        }
+        BookProfile::BilingualEdition => {
+            "p { margin-block: 0.68em; }\nblockquote { font-style: italic; }"
+        }
+        BookProfile::ModernProse => {
+            "h1, h2, h3 { font-weight: 700; }\np { margin-block: 0.72em; }"
+        }
+        BookProfile::Historical | BookProfile::ClassicalPoetry => "",
+    };
     let mut css = format!(
         r#"html {{ background-color: transparent; }}
 html.vertical {{ -epub-writing-mode: vertical-rl; writing-mode: vertical-rl; text-orientation: mixed; }}
@@ -664,6 +754,7 @@ figcaption, .caption {{ text-align: center; font-size: 0.9em; }}
 .align-right, .align-right p, .align-right h1, .align-right h2, .align-right h3 {{ text-align: right; text-indent: 0; }}
 .no-indent, .no-indent p {{ text-indent: 0; }}
 .page-break-before {{ break-before: page; page-break-before: always; }}
+{profile_css}
 {tcy}
 "#
     );
