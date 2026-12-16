@@ -339,7 +339,7 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                         }
                       }
                     }}
-                    placeholder="从 Bitwarden 粘贴 AI Studio Access Token"
+                    placeholder="粘贴百度 AI Studio Access Token"
                     className="flex-1 rounded border border-[#c6d4cb] px-2.5 py-1.5"
                   />
                   <button
@@ -555,7 +555,7 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
                           onKeyDown={(e) => {
                             if (e.key === "Enter") void saveKey(config.id);
                           }}
-                          placeholder="从 Bitwarden 粘贴该平台 API Key，回车或点右侧按钮存入系统凭据库"
+                          placeholder="粘贴该平台 API Key，回车或点右侧按钮存入系统凭据库"
                           className="flex-1 rounded border border-[#c6d4cb] bg-white px-2 py-1"
                         />
                         <button
