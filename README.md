@@ -1,6 +1,6 @@
 # TelystaScribe
 
-**English** | [简体中文](README.zh-CN.md)
+**English** | [简体中文](README.zh-CN.md) | [Project Website](https://weisertelysta.github.io/TelystaScribe/)
 
 Scanned Historical Literature OCR Proofreading & Standalone Professional EPUB 3 Studio.
 

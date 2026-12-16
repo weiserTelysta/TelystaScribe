@@ -6,13 +6,18 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
+  Crosshair,
   FileCode2,
   GitCompare,
+  Maximize2,
+  PanelLeftClose,
+  PanelLeftOpen,
   RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
   Wand2,
+  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -28,10 +33,20 @@ import type {
   SearchMatch,
 } from "../lib/types";
 
+interface SpotlightTarget {
+  page: number;
+  original: string;
+  replacement: string;
+  reason: string;
+  seq: number;
+}
+
 interface Props {
   project: ProjectDetail;
   initialPage?: number;
   reloadNonce?: number;
+  spotlight?: SpotlightTarget | null;
+  onClearSpotlight?: () => void;
   onActivePageChange?: (page: number) => void;
   onOpenAiDrawer?: () => void;
   onReviewStateChange: (state: ReviewState) => void;
@@ -53,6 +68,8 @@ export function ProofreadStage({
   project,
   initialPage,
   reloadNonce = 0,
+  spotlight = null,
+  onClearSpotlight,
   onActivePageChange,
   onOpenAiDrawer,
   onReviewStateChange,
@@ -74,6 +91,22 @@ export function ProofreadStage({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [splitPct, setSplitPct] = useState(46);
+  const [scanCollapsed, setScanCollapsed] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxZoom, setLightboxZoom] = useState(1.2);
+  const lightboxScrollRef = useRef<HTMLDivElement>(null);
+  const lightboxPan = useRef<{ active: boolean; x: number; y: number; sl: number; st: number }>({
+    active: false,
+    x: 0,
+    y: 0,
+    sl: 0,
+    st: 0,
+  });
+  const [spotlightFlash, setSpotlightFlash] = useState(false);
+  const [spotlightLine, setSpotlightLine] = useState<number | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const readerIframeRef = useRef<HTMLIFrameElement>(null);
+  const scanClickOrigin = useRef<{ x: number; y: number } | null>(null);
   const [pageInput, setPageInput] = useState(String(currentPage));
   const [showOriginalDiff, setShowOriginalDiff] = useState(false);
 
@@ -246,6 +279,44 @@ export function ProofreadStage({
       .catch(() => {});
   }, [reloadNonce, project.root, currentPage, refreshReaderPreview]);
 
+  // Locate & highlight text when user clicks an AI suggestion card
+  const pushReaderSpotlight = useCallback((text: string) => {
+    const win = readerIframeRef.current?.contentWindow;
+    if (win) {
+      win.postMessage({ type: "ts-spotlight", text }, "*");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!spotlight || spotlight.page !== currentPage) {
+      setSpotlightLine(null);
+      return;
+    }
+    const idx = draftText.indexOf(spotlight.original);
+    if (idx >= 0) {
+      const lineNo = draftText.slice(0, idx).split("\n").length;
+      setSpotlightLine(lineNo);
+      const ta = textareaRef.current;
+      if (ta) {
+        const lineHeightPx = 28;
+        ta.scrollTo({
+          top: Math.max(0, (lineNo - 4) * lineHeightPx),
+          behavior: "smooth",
+        });
+      }
+    } else {
+      setSpotlightLine(null);
+    }
+    setSpotlightFlash(true);
+    pushReaderSpotlight(spotlight.original);
+    const t1 = window.setTimeout(() => pushReaderSpotlight(spotlight.original), 220);
+    const t2 = window.setTimeout(() => setSpotlightFlash(false), 1200);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [spotlight, currentPage, draftText, pushReaderSpotlight]);
+
   useEffect(() => {
     return () => {
       void flushSave();
@@ -260,6 +331,31 @@ export function ProofreadStage({
     },
     [flushSave, pageIdx, pages.length]
   );
+
+  // Lightbox keyboard navigation
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setLightboxOpen(false);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        void navigateToIndex(pageIdx - 1);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        void navigateToIndex(pageIdx + 1);
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        setLightboxZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))));
+      } else if (e.key === "-") {
+        e.preventDefault();
+        setLightboxZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lightboxOpen, pageIdx, navigateToIndex]);
 
   const navigateToPage = useCallback(
     async (pageNum: number) => {
@@ -461,6 +557,7 @@ export function ProofreadStage({
             .replace(/\\(?:mathrm|text|mathbf|textit)\s*\{([^}]*)\}/g, "$1")
             .replace(/~/g, " ")
             .replace(/\\\\/g, "\n")
+            .replace(/\+/g, " + ")
             .replace(/[ \t]+/g, " ")
             .trim();
         });
@@ -548,9 +645,98 @@ html { background: ${th.bg}; color: ${th.fg}; font-size: ${readerFontScale}%; }
 body { margin: 22px 26px; background: ${th.bg}; color: ${th.fg}; }
 html.vertical body { height: calc(100vh - 44px); box-sizing: border-box; }
 figure img, img { max-width: 100%; height: auto; border-radius: 4px; }
+main > * { transition: opacity 0.28s ease; }
+main.ts-dimmed > *:not(.ts-ai-focus) { opacity: 0.28; }
+mark.ts-ai-hit {
+  background: #fde68a;
+  color: #1c1917;
+  padding: 0.08em 0.2em;
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.55);
+}
 </style>
 </head>
-<body><main>${pageReaderPreview.body_html || "<p style='opacity:.5'>（本页暂无可预览内容）</p>"}</main></body>
+<body>
+<main>${pageReaderPreview.body_html || "<p style='opacity:.5'>（本页暂无可预览内容）</p>"}</main>
+<script>
+var dimTimer = null;
+function clearHit() {
+  var main = document.querySelector("main");
+  if (!main) return;
+  main.classList.remove("ts-dimmed");
+  main.querySelectorAll(".ts-ai-focus").forEach(function(el) { el.classList.remove("ts-ai-focus"); });
+  main.querySelectorAll("mark.ts-ai-hit").forEach(function(m) {
+    var parent = m.parentNode;
+    if (!parent) return;
+    while (m.firstChild) parent.insertBefore(m.firstChild, m);
+    parent.removeChild(m);
+    parent.normalize();
+  });
+}
+function highlightText(rawNeedle) {
+  clearHit();
+  if (!rawNeedle) return;
+  var main = document.querySelector("main");
+  if (!main) return;
+  var needle = rawNeedle.replace(/^#+\\s*/, "").trim();
+  if (!needle) return;
+  var walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+  var node, matchedEl = null;
+  while ((node = walker.nextNode())) {
+    var val = node.nodeValue || "";
+    var idx = val.indexOf(needle);
+    if (idx === -1 && needle.length > 12) {
+      var shortNeedle = needle.slice(0, Math.min(20, needle.length));
+      idx = val.indexOf(shortNeedle);
+      if (idx !== -1) needle = shortNeedle;
+    }
+    if (idx !== -1) {
+      var range = document.createRange();
+      range.setStart(node, idx);
+      range.setEnd(node, Math.min(val.length, idx + needle.length));
+      var mark = document.createElement("mark");
+      mark.className = "ts-ai-hit";
+      try {
+        range.surroundContents(mark);
+        matchedEl = mark;
+      } catch (e) {
+        matchedEl = node.parentElement;
+      }
+      break;
+    }
+  }
+  if (!matchedEl) {
+    var blocks = Array.from(main.children);
+    var probe = needle.replace(/\\s+/g, "").slice(0, 14);
+    for (var i = 0; i < blocks.length; i++) {
+      var t = (blocks[i].textContent || "").replace(/\\s+/g, "");
+      if (probe && t.indexOf(probe) !== -1) {
+        matchedEl = blocks[i];
+        break;
+      }
+    }
+  }
+  if (matchedEl) {
+    var topBlock = matchedEl;
+    while (topBlock && topBlock.parentElement !== main) {
+      topBlock = topBlock.parentElement;
+    }
+    if (topBlock) topBlock.classList.add("ts-ai-focus");
+    main.classList.add("ts-dimmed");
+    matchedEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (dimTimer) clearTimeout(dimTimer);
+    dimTimer = setTimeout(function() {
+      main.classList.remove("ts-dimmed");
+    }, 2400);
+  }
+}
+window.addEventListener("message", function(ev) {
+  if (ev.data && ev.data.type === "ts-spotlight") {
+    highlightText(ev.data.text || "");
+  }
+});
+</script>
+</body>
 </html>`;
   }, [pageReaderPreview, readerTheme, readerVertical, readerFontScale]);
 
@@ -760,112 +946,163 @@ figure img, img { max-width: 100%; height: auto; border-radius: 4px; }
 
       {/* Main Split Workspace */}
       <div ref={containerRef} className="relative flex flex-1 overflow-hidden">
-        {/* Left: Scanned PDF preview */}
-        {project.source_kind !== "standalone" && (
-          <>
-            <div
-              style={{ width: `${splitPct}%` }}
-              className="flex h-full flex-col bg-[#e4ebe5]"
-            >
-              <div className="flex items-center justify-between border-b border-[#d0dbd3] bg-[#f2f6f1] px-3 py-1.5 text-xs">
-                <span className="font-medium text-[#1f3e33]">扫描原页</span>
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() =>
-                      api
-                        .reOcrSinglePage(project.root, currentPage)
-                        .catch((e) => onNotify(String(e), true))
+        {/* Left: Collapsible Scanned PDF preview */}
+        {project.source_kind !== "standalone" &&
+          (scanCollapsed ? (
+            <div className="flex w-9 shrink-0 flex-col items-center border-r border-[#d0dbd3] bg-[#edf3ee] py-2">
+              <button
+                onClick={() => setScanCollapsed(false)}
+                className="rounded p-1.5 text-[#1f5d4b] hover:bg-white"
+                title="展开扫描原页"
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+              </button>
+              <button
+                onClick={() => setScanCollapsed(false)}
+                className="mt-3 text-[11px] font-medium tracking-widest text-[#456056] [writing-mode:vertical-rl] hover:text-[#173c30]"
+              >
+                展开扫描原页
+              </button>
+            </div>
+          ) : (
+            <>
+              <div
+                style={{ width: `${splitPct}%` }}
+                className="flex h-full flex-col bg-[#e4ebe5]"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-1 border-b border-[#d0dbd3] bg-[#f2f6f1] px-2.5 py-1.5 text-xs">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => setScanCollapsed(true)}
+                      className="rounded p-1 text-[#456056] hover:bg-white hover:text-[#173c30]"
+                      title="折叠扫描原页，扩大编辑与预览区"
+                    >
+                      <PanelLeftClose className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="font-medium text-[#1f3e33]">扫描原页</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() =>
+                        api
+                          .reOcrSinglePage(project.root, currentPage)
+                          .catch((e) => onNotify(String(e), true))
+                      }
+                      className="mr-1 inline-flex items-center gap-1 rounded border border-[#c6d4cb] bg-white px-2 py-0.5 text-[#456056] hover:bg-[#edf3ee]"
+                      title="按当前设置的 OCR 引擎重新识别本页（保留现有校对稿）"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      单页重识
+                    </button>
+                    <button
+                      disabled={!previewUrl}
+                      onClick={() => {
+                        setLightboxZoom(1.25);
+                        setLightboxOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-[#c6d4cb] bg-white px-2 py-0.5 text-[#1f5d4b] hover:bg-[#edf3ee] disabled:opacity-40"
+                      title="全屏放大查看扫描原图（也可以直接点击图片）"
+                    >
+                      <Maximize2 className="h-3 w-3" />
+                      放大
+                    </button>
+                    <button
+                      onClick={() =>
+                        setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))
+                      }
+                      className="rounded border border-[#c6d4cb] bg-white p-1 hover:bg-[#edf3ee]"
+                    >
+                      <ZoomOut className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      onClick={() => setZoom(1)}
+                      className="min-w-11 rounded border border-[#c6d4cb] bg-white px-1 py-0.5 text-center hover:bg-[#edf3ee]"
+                    >
+                      {Math.round(zoom * 100)}%
+                    </button>
+                    <button
+                      onClick={() =>
+                        setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))
+                      }
+                      className="rounded border border-[#c6d4cb] bg-white p-1 hover:bg-[#edf3ee]"
+                    >
+                      <ZoomIn className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div
+                  ref={scanScrollRef}
+                  className={`flex-1 overflow-auto p-4 ${zoom > 1 ? "cursor-grab active:cursor-grabbing" : "cursor-zoom-in"}`}
+                  onMouseDown={(e) => {
+                    scanClickOrigin.current = { x: e.clientX, y: e.clientY };
+                    if (zoom <= 1 || !scanScrollRef.current) return;
+                    panState.current = {
+                      active: true,
+                      x: e.clientX,
+                      y: e.clientY,
+                      sl: scanScrollRef.current.scrollLeft,
+                      st: scanScrollRef.current.scrollTop,
+                    };
+                  }}
+                  onMouseMove={(e) => {
+                    if (!panState.current.active || !scanScrollRef.current) return;
+                    scanScrollRef.current.scrollLeft =
+                      panState.current.sl - (e.clientX - panState.current.x);
+                    scanScrollRef.current.scrollTop =
+                      panState.current.st - (e.clientY - panState.current.y);
+                  }}
+                  onMouseUp={(e) => {
+                    panState.current.active = false;
+                    if (scanClickOrigin.current && previewUrl) {
+                      const dx = Math.abs(e.clientX - scanClickOrigin.current.x);
+                      const dy = Math.abs(e.clientY - scanClickOrigin.current.y);
+                      if (dx < 5 && dy < 5) {
+                        setLightboxZoom(1.3);
+                        setLightboxOpen(true);
+                      }
                     }
-                    className="mr-2 inline-flex items-center gap-1 rounded border border-[#c6d4cb] bg-white px-2 py-0.5 text-[#456056] hover:bg-[#edf3ee]"
-                    title="按当前设置的 OCR 引擎重新识别本页（保留现有校对稿）"
-                  >
-                    <RefreshCw className="h-3 w-3" />
-                    单页重识
-                  </button>
-                  <button
-                    onClick={() =>
-                      setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))
+                    scanClickOrigin.current = null;
+                  }}
+                  onMouseLeave={() => {
+                    panState.current.active = false;
+                    scanClickOrigin.current = null;
+                  }}
+                  onWheel={(e) => {
+                    if (e.ctrlKey || e.metaKey) {
+                      e.preventDefault();
+                      setZoom((z) =>
+                        Math.max(
+                          0.5,
+                          Math.min(3, Number((z + (e.deltaY < 0 ? 0.15 : -0.15)).toFixed(2)))
+                        )
+                      );
                     }
-                    className="rounded border border-[#c6d4cb] bg-white p-1 hover:bg-[#edf3ee]"
-                  >
-                    <ZoomOut className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    onClick={() => setZoom(1)}
-                    className="min-w-12 rounded border border-[#c6d4cb] bg-white px-1.5 py-0.5 text-center hover:bg-[#edf3ee]"
-                  >
-                    {Math.round(zoom * 100)}%
-                  </button>
-                  <button
-                    onClick={() =>
-                      setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))
-                    }
-                    className="rounded border border-[#c6d4cb] bg-white p-1 hover:bg-[#edf3ee]"
-                  >
-                    <ZoomIn className="h-3.5 w-3.5" />
-                  </button>
+                  }}
+                >
+                  {previewUrl ? (
+                    <img
+                      src={previewUrl}
+                      alt={`原第 ${currentPage} 页`}
+                      draggable={false}
+                      style={{ width: `${zoom * 100}%` }}
+                      className="mx-auto max-w-none rounded shadow-sm transition hover:shadow-md"
+                      title="点击查看大图并自由缩放"
+                    />
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-sm text-[#547063]">
+                      {previewError ? `原页无法预览：${previewError}` : "正在渲染原页…"}
+                    </div>
+                  )}
                 </div>
               </div>
-              <div
-                ref={scanScrollRef}
-                className={`flex-1 overflow-auto p-4 ${zoom > 1 ? "cursor-grab active:cursor-grabbing" : ""}`}
-                onMouseDown={(e) => {
-                  if (zoom <= 1 || !scanScrollRef.current) return;
-                  panState.current = {
-                    active: true,
-                    x: e.clientX,
-                    y: e.clientY,
-                    sl: scanScrollRef.current.scrollLeft,
-                    st: scanScrollRef.current.scrollTop,
-                  };
-                }}
-                onMouseMove={(e) => {
-                  if (!panState.current.active || !scanScrollRef.current) return;
-                  scanScrollRef.current.scrollLeft =
-                    panState.current.sl - (e.clientX - panState.current.x);
-                  scanScrollRef.current.scrollTop =
-                    panState.current.st - (e.clientY - panState.current.y);
-                }}
-                onMouseUp={() => {
-                  panState.current.active = false;
-                }}
-                onMouseLeave={() => {
-                  panState.current.active = false;
-                }}
-                onWheel={(e) => {
-                  if (e.ctrlKey || e.metaKey) {
-                    e.preventDefault();
-                    setZoom((z) =>
-                      Math.max(
-                        0.5,
-                        Math.min(3, Number((z + (e.deltaY < 0 ? 0.15 : -0.15)).toFixed(2)))
-                      )
-                    );
-                  }
-                }}
-              >
-                {previewUrl ? (
-                  <img
-                    src={previewUrl}
-                    alt={`原第 ${currentPage} 页`}
-                    style={{ width: `${zoom * 100}%` }}
-                    className="mx-auto max-w-none rounded shadow-sm"
-                  />
-                ) : (
-                  <div className="flex h-full items-center justify-center text-sm text-[#547063]">
-                    {previewError ? `原页无法预览：${previewError}` : "正在渲染原页…"}
-                  </div>
-                )}
-              </div>
-            </div>
 
-            <div
-              onMouseDown={startDrag}
-              className="w-1.5 cursor-col-resize bg-[#d0dbd3] transition hover:bg-[#2a7560]"
-              title="拖拽调整左右分栏比例"
-            />
-          </>
-        )}
+              <div
+                onMouseDown={startDrag}
+                className="w-1.5 cursor-col-resize bg-[#d0dbd3] transition hover:bg-[#2a7560]"
+                title="拖拽调整左右分栏比例"
+              />
+            </>
+          ))}
 
         {/* Right: Editor + Real-Time Reader Preview + AI Review Queue */}
         <div className="flex flex-1 flex-col overflow-hidden bg-[#fafbf8]">
@@ -1057,13 +1294,54 @@ figure img, img { max-width: 100%; height: auto; border-radius: 4px; }
           )}
 
           {/* Editor and/or E-Reader Preview Area */}
+          {spotlight && spotlight.page === currentPage && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8cf8e] bg-[#fef7e0] px-3 py-1.5 text-xs text-[#6d4911]">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <Crosshair className="h-3.5 w-3.5 shrink-0 text-[#b47412]" />
+                <span className="shrink-0 font-semibold">
+                  已定位{spotlightLine ? `第 ${spotlightLine} 行` : "本页"}：
+                </span>
+                <span className="truncate rounded bg-[#fde68a]/80 px-1.5 py-0.5 font-mono text-[11px] text-[#4a3109]">
+                  {spotlight.original}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    const ta = textareaRef.current;
+                    const idx = draftText.indexOf(spotlight.original);
+                    if (ta && idx >= 0) {
+                      ta.focus();
+                      ta.setSelectionRange(idx, idx + spotlight.original.length);
+                    }
+                  }}
+                  className="rounded border border-[#dfb963] bg-white px-2 py-0.5 text-[11px] text-[#6d4911] hover:bg-[#fdf1ca]"
+                >
+                  选中编辑
+                </button>
+                {onClearSpotlight && (
+                  <button
+                    onClick={onClearSpotlight}
+                    className="rounded p-0.5 opacity-70 hover:opacity-100"
+                    title="关闭定位提示"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-1 overflow-hidden">
             {rightMode !== "reader" && (
               <div
-                className={`flex flex-1 overflow-hidden ${
+                className={`relative flex flex-1 overflow-hidden transition-colors duration-500 ${
                   rightMode === "both" ? "border-r border-[#d5dfd8]" : ""
-                }`}
+                } ${spotlightFlash ? "ring-2 ring-inset ring-[#d97706]/60" : ""}`}
               >
+                {spotlightFlash && (
+                  <div className="pointer-events-none absolute inset-0 z-10 bg-black/8 transition-opacity duration-500" />
+                )}
                 {showOriginalDiff && payload?.original_ocr && (
                   <div className="w-1/2 overflow-auto border-r border-[#d5dfd8] bg-[#f6f8f5] p-3">
                     <div className="mb-1.5 text-[11px] font-medium text-[#547063]">
@@ -1076,6 +1354,7 @@ figure img, img { max-width: 100%; height: auto; border-radius: 4px; }
                 )}
 
                 <textarea
+                  ref={textareaRef}
                   value={draftText}
                   onChange={(e) => handleTextChange(e.target.value)}
                   onBlur={() => void flushSave()}
@@ -1115,9 +1394,15 @@ figure img, img { max-width: 100%; height: auto; border-radius: 4px; }
                     </span>
                   </div>
                   <iframe
+                    ref={readerIframeRef}
                     title="本页阅读器实时预览"
-                    sandbox="allow-same-origin"
+                    sandbox="allow-same-origin allow-scripts"
                     srcDoc={readerSrcDoc}
+                    onLoad={() => {
+                      if (spotlight && spotlight.page === currentPage) {
+                        pushReaderSpotlight(spotlight.original);
+                      }
+                    }}
                     className="w-full flex-1 border-0"
                   />
                 </div>
@@ -1145,6 +1430,131 @@ figure img, img { max-width: 100%; height: auto; border-radius: 4px; }
           )}
         </div>
       </div>
+
+      {/* Fullscreen High-Res Scan Lightbox */}
+      {lightboxOpen && previewUrl && (
+        <div
+          className="fixed inset-0 z-[95] flex flex-col bg-black/82 backdrop-blur-xs"
+          onClick={() => setLightboxOpen(false)}
+        >
+          <div
+            className="flex items-center justify-between border-b border-white/15 bg-black/60 px-4 py-2.5 text-xs text-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3">
+              <span className="font-semibold">
+                原第 {currentPage} 页（{pageIdx + 1}/{pages.length}）
+              </span>
+              <button
+                disabled={pageIdx <= 0}
+                onClick={() => void navigateToIndex(pageIdx - 1)}
+                className="rounded border border-white/25 px-2 py-0.5 hover:bg-white/15 disabled:opacity-35"
+              >
+                ← 上一页
+              </button>
+              <button
+                disabled={pageIdx >= pages.length - 1}
+                onClick={() => void navigateToIndex(pageIdx + 1)}
+                className="rounded border border-white/25 px-2 py-0.5 hover:bg-white/15 disabled:opacity-35"
+              >
+                下一页 →
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() =>
+                  setLightboxZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))
+                }
+                className="rounded border border-white/25 p-1 hover:bg-white/15"
+                title="缩小 (-)"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+              {[1, 1.5, 2].map((preset) => (
+                <button
+                  key={preset}
+                  onClick={() => setLightboxZoom(preset)}
+                  className={`rounded border px-2 py-0.5 ${
+                    Math.abs(lightboxZoom - preset) < 0.05
+                      ? "border-emerald-400 bg-emerald-600/80"
+                      : "border-white/25 hover:bg-white/15"
+                  }`}
+                >
+                  {Math.round(preset * 100)}%
+                </button>
+              ))}
+              <button
+                onClick={() =>
+                  setLightboxZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))
+                }
+                className="rounded border border-white/25 p-1 hover:bg-white/15"
+                title="放大 (+)"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+              <span className="ml-1 text-[11px] text-white/70">
+                当前 {Math.round(lightboxZoom * 100)}% · 滚轮缩放 / 拖拽平移
+              </span>
+              <button
+                onClick={() => setLightboxOpen(false)}
+                className="ml-3 rounded border border-white/25 p-1 hover:bg-white/20"
+                title="关闭 (Esc)"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            ref={lightboxScrollRef}
+            className="flex-1 cursor-grab overflow-auto p-6 active:cursor-grabbing"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setLightboxOpen(false);
+            }}
+            onMouseDown={(e) => {
+              if (!lightboxScrollRef.current) return;
+              lightboxPan.current = {
+                active: true,
+                x: e.clientX,
+                y: e.clientY,
+                sl: lightboxScrollRef.current.scrollLeft,
+                st: lightboxScrollRef.current.scrollTop,
+              };
+            }}
+            onMouseMove={(e) => {
+              if (!lightboxPan.current.active || !lightboxScrollRef.current) return;
+              lightboxScrollRef.current.scrollLeft =
+                lightboxPan.current.sl - (e.clientX - lightboxPan.current.x);
+              lightboxScrollRef.current.scrollTop =
+                lightboxPan.current.st - (e.clientY - lightboxPan.current.y);
+            }}
+            onMouseUp={() => {
+              lightboxPan.current.active = false;
+            }}
+            onMouseLeave={() => {
+              lightboxPan.current.active = false;
+            }}
+            onWheel={(e) => {
+              e.preventDefault();
+              setLightboxZoom((z) =>
+                Math.max(
+                  0.5,
+                  Math.min(4, Number((z + (e.deltaY < 0 ? 0.15 : -0.15)).toFixed(2)))
+                )
+              );
+            }}
+          >
+            <img
+              src={previewUrl}
+              alt={`原第 ${currentPage} 页大图`}
+              draggable={false}
+              style={{ width: `${Math.round(lightboxZoom * 850)}px` }}
+              className="mx-auto max-w-none rounded-lg shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

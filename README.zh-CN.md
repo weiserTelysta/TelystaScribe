@@ -1,6 +1,6 @@
 # TelystaScribe
 
-[English](README.md) | **简体中文**
+[English](README.md) | **简体中文** | [项目介绍页](https://weisertelysta.github.io/TelystaScribe/?lang=zh)
 
 扫描版历史文献 OCR 校对与独立专业 EPUB 3 排版工作台。
 

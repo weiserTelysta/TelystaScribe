@@ -643,7 +643,7 @@ h1, h2, h3, h4 {{ line-height: 1.45; margin-block: 1.35em 0.7em; break-after: av
 h1 {{ font-size: 1.55em; }}
 h2 {{ font-size: 1.28em; }}
 h3 {{ font-size: 1.06em; }}
-p {{ margin-block: 0.48em; orphans: 2; widows: 2; }}
+p {{ margin-block: 0.48em; orphans: 2; widows: 2; overflow-wrap: break-word; word-wrap: break-word; }}
 main > p {{ text-indent: {indent:.2}em; }}
 main > p.caption, main > p:only-child {{ text-indent: 0; }}
 blockquote {{ margin-block: 0.9em; margin-inline: 1.6em; padding-inline-start: 0.9em; border-inline-start: 2px solid #9aa8a0; color: #36453f; }}

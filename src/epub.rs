@@ -824,10 +824,10 @@ pub fn clean_ocr_pseudo_latex(block: &str) -> Option<String> {
     let cleaned_lines: Vec<String> = s
         .lines()
         .map(|line| {
-            line.split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .replace(" + ", " + ")
+            // Space out '+' separators when OCR wrapped Latin/ritual lines as pseudo-LaTeX
+            // so long tokens like OSURMY+DELMUSAN+ATALSLOYM wrap naturally at spaces.
+            let spaced = line.replace('+', " + ");
+            spaced.split_whitespace().collect::<Vec<_>>().join(" ")
         })
         .filter(|l| !l.is_empty())
         .collect();
@@ -1509,7 +1509,7 @@ mod tests {
             "$$ \\mathrm{Patris+et~Filii+et~Spiritus~Sancti+Amen} $$\n\n$$ \\begin {array} {l} \\text { COLEHON } + \\text { PARON } \\end{array} $$",
         );
         let body = render(&[p1]);
-        assert!(body.contains("Patris+et Filii+et Spiritus Sancti+Amen"), "{body}");
+        assert!(body.contains("Patris + et Filii + et Spiritus Sancti + Amen"), "{body}");
         assert!(body.contains("COLEHON + PARON"), "{body}");
         assert!(!body.contains("\\mathrm"), "{body}");
         assert!(!body.contains("\\begin"), "{body}");

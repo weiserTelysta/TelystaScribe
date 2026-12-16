@@ -38,6 +38,13 @@ export default function App() {
   const [jumpPage, setJumpPage] = useState<number | undefined>(undefined);
   const [activePage, setActivePage] = useState<number>(1);
   const [dataReloadNonce, setDataReloadNonce] = useState(0);
+  const [aiSpotlight, setAiSpotlight] = useState<{
+    page: number;
+    original: string;
+    replacement: string;
+    reason: string;
+    seq: number;
+  } | null>(null);
 
   const [queue, setQueue] = useState<QueueSnapshot | null>(null);
   const [queueOpen, setQueueOpen] = useState(false);
@@ -348,6 +355,8 @@ export default function App() {
                 project={project}
                 initialPage={jumpPage}
                 reloadNonce={dataReloadNonce}
+                spotlight={aiSpotlight}
+                onClearSpotlight={() => setAiSpotlight(null)}
                 onActivePageChange={setActivePage}
                 onOpenAiDrawer={() => setAiDrawerOpen(true)}
                 onReviewStateChange={(review_state) =>
@@ -397,6 +406,18 @@ export default function App() {
             setJumpPage(page);
             setActivePage(page);
             setStage("proofread");
+          }}
+          onLocateSuggestion={(page, suggestion) => {
+            setJumpPage(page);
+            setActivePage(page);
+            setStage("proofread");
+            setAiSpotlight({
+              page,
+              original: suggestion.original,
+              replacement: suggestion.replacement,
+              reason: suggestion.reason,
+              seq: Date.now(),
+            });
           }}
           onProjectDataChanged={() => {
             setDataReloadNonce((n) => n + 1);

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
+  Crosshair,
   Eye,
   LayoutList,
   Pause,
@@ -28,6 +29,7 @@ interface Props {
   bookAiProgress: AiProofreadProgressEvent | null;
   onReviewStateChange: (state: ReviewState) => void;
   onJumpToPage: (page: number) => void;
+  onLocateSuggestion: (page: number, suggestion: Suggestion) => void;
   onProjectDataChanged: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
   onOpenSettings: () => void;
@@ -42,6 +44,7 @@ export function AiAssistantDrawer({
   bookAiProgress,
   onReviewStateChange,
   onJumpToPage,
+  onLocateSuggestion,
   onProjectDataChanged,
   onNotify,
   onOpenSettings,
@@ -52,6 +55,8 @@ export function AiAssistantDrawer({
   const [busyPage, setBusyPage] = useState(false);
   const [startingBook, setStartingBook] = useState(false);
   const [listScope, setListScope] = useState<"page" | "book">("book");
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const [structBusy, setStructBusy] = useState(false);
   const [structSuggestions, setStructSuggestions] = useState<StructureSuggestion[]>([]);
@@ -100,6 +105,100 @@ export function AiAssistantDrawer({
     () => allBookSuggestions.reduce((acc, item) => acc + item.suggestions.length, 0),
     [allBookSuggestions]
   );
+
+  const displayedGroups = useMemo(
+    () =>
+      listScope === "page"
+        ? pageSuggestions.length > 0
+          ? [{ page: currentPage, suggestions: pageSuggestions }]
+          : []
+        : allBookSuggestions,
+    [listScope, pageSuggestions, currentPage, allBookSuggestions]
+  );
+
+  const flatItems = useMemo(() => {
+    const out: { key: string; page: number; idx: number; suggestion: Suggestion }[] = [];
+    for (const group of displayedGroups) {
+      group.suggestions.forEach((suggestion, idx) => {
+        out.push({
+          key: `${group.page}:${idx}:${suggestion.original.slice(0, 24)}`,
+          page: group.page,
+          idx,
+          suggestion,
+        });
+      });
+    }
+    return out;
+  }, [displayedGroups]);
+
+  const selectAndLocate = (item: {
+    key: string;
+    page: number;
+    idx: number;
+    suggestion: Suggestion;
+  }) => {
+    setSelectedKey(item.key);
+    onLocateSuggestion(item.page, item.suggestion);
+    window.requestAnimationFrame(() => {
+      cardRefs.current[item.key]?.scrollIntoView({
+        block: "nearest",
+        behavior: "smooth",
+      });
+    });
+  };
+
+  // Keyboard navigation while AI Drawer is open (ignored when typing inside inputs/textareas)
+  useEffect(() => {
+    if (!open || tab !== "proofread") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (flatItems.length === 0) return;
+      const curIdx = selectedKey ? flatItems.findIndex((x) => x.key === selectedKey) : -1;
+
+      if (e.key === "ArrowDown" || e.key === "j") {
+        e.preventDefault();
+        const next = flatItems[Math.min(flatItems.length - 1, curIdx + 1)];
+        if (next) selectAndLocate(next);
+      } else if (e.key === "ArrowUp" || e.key === "k") {
+        e.preventDefault();
+        const prev = flatItems[curIdx <= 0 ? 0 : curIdx - 1];
+        if (prev) selectAndLocate(prev);
+      } else if (e.key === "Enter" && curIdx >= 0) {
+        e.preventDefault();
+        const cur = flatItems[curIdx];
+        const nextCandidate = flatItems[curIdx + 1] ?? flatItems[curIdx - 1] ?? null;
+        void acceptItems([[cur.page, cur.suggestion]]).then(() => {
+          if (nextCandidate) {
+            selectAndLocate(nextCandidate);
+          } else {
+            setSelectedKey(null);
+          }
+        });
+      } else if ((e.key === "Backspace" || e.key === "Delete") && curIdx >= 0) {
+        e.preventDefault();
+        const cur = flatItems[curIdx];
+        const nextCandidate = flatItems[curIdx + 1] ?? flatItems[curIdx - 1] ?? null;
+        void rejectSingle(cur.page, cur.idx).then(() => {
+          if (nextCandidate) {
+            selectAndLocate(nextCandidate);
+          } else {
+            setSelectedKey(null);
+          }
+        });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, tab, flatItems, selectedKey]);
 
   if (!open) return null;
 
@@ -258,13 +357,6 @@ export function AiAssistantDrawer({
       onNotify(String(e), true);
     }
   };
-
-  const displayedGroups =
-    listScope === "page"
-      ? pageSuggestions.length > 0
-        ? [{ page: currentPage, suggestions: pageSuggestions }]
-        : []
-      : allBookSuggestions;
 
   return (
     <aside className="fixed top-13 right-0 bottom-7 z-40 flex w-[410px] max-w-[92vw] flex-col border-l border-[#cfdcd3] bg-[#fafbf8] shadow-xl">
@@ -550,42 +642,77 @@ export function AiAssistantDrawer({
                         </button>
                       </div>
                     )}
-                    {group.suggestions.map((s, idx) => (
-                      <div
-                        key={`${group.page}-${idx}`}
-                        className="rounded-lg border border-[#d5dfd8] bg-white p-2.5 shadow-2xs"
-                      >
-                        <div className="space-y-1 font-mono text-[11px]">
-                          <div className="rounded bg-[#fceee9] px-1.5 py-0.5 break-all text-[#982f1b] line-through">
-                            {s.original}
+                    {group.suggestions.map((s, idx) => {
+                      const itemKey = `${group.page}:${idx}:${s.original.slice(0, 24)}`;
+                      const isSelected = selectedKey === itemKey;
+                      return (
+                        <div
+                          key={itemKey}
+                          ref={(el) => {
+                            cardRefs.current[itemKey] = el;
+                          }}
+                          onClick={() =>
+                            selectAndLocate({
+                              key: itemKey,
+                              page: group.page,
+                              idx,
+                              suggestion: s,
+                            })
+                          }
+                          className={`cursor-pointer rounded-lg border p-2.5 transition ${
+                            isSelected
+                              ? "border-[#1f5d4b] bg-[#f1f9f5] ring-2 ring-[#1f5d4b]/25 shadow-sm"
+                              : "border-[#d5dfd8] bg-white shadow-2xs hover:border-[#8bb3a3]"
+                          }`}
+                        >
+                          <div className="space-y-1 font-mono text-[11px]">
+                            <div className="rounded bg-[#fceee9] px-1.5 py-0.5 break-all text-[#982f1b] line-through">
+                              {s.original}
+                            </div>
+                            <div className="rounded bg-[#e6f4ec] px-1.5 py-0.5 break-all text-[#165742]">
+                              {s.replacement}
+                            </div>
                           </div>
-                          <div className="rounded bg-[#e6f4ec] px-1.5 py-0.5 break-all text-[#165742]">
-                            {s.replacement}
+                          <div className="mt-2 flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1 text-[11px] text-[#547063]">
+                              {isSelected && (
+                                <Crosshair className="h-3 w-3 shrink-0 text-[#1f5d4b]" />
+                              )}
+                              {s.reason}
+                            </span>
+                            <div
+                              className="flex shrink-0 gap-1"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                onClick={() => void acceptItems([[group.page, s]])}
+                                className="rounded bg-[#1f5d4b] px-2 py-0.5 text-[11px] text-white hover:bg-[#184b3c]"
+                              >
+                                采纳
+                              </button>
+                              <button
+                                onClick={() => void rejectSingle(group.page, idx)}
+                                className="rounded border border-[#c6d4cb] px-2 py-0.5 text-[11px] text-[#547063] hover:bg-[#edf3ee]"
+                              >
+                                忽略
+                              </button>
+                            </div>
                           </div>
                         </div>
-                        <div className="mt-2 flex items-center justify-between gap-2">
-                          <span className="text-[11px] text-[#547063]">{s.reason}</span>
-                          <div className="flex shrink-0 gap-1">
-                            <button
-                              onClick={() => void acceptItems([[group.page, s]])}
-                              className="rounded bg-[#1f5d4b] px-2 py-0.5 text-[11px] text-white hover:bg-[#184b3c]"
-                            >
-                              采纳
-                            </button>
-                            <button
-                              onClick={() => void rejectSingle(group.page, idx)}
-                              className="rounded border border-[#c6d4cb] px-2 py-0.5 text-[11px] text-[#547063] hover:bg-[#edf3ee]"
-                            >
-                              忽略
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 ))}
               </div>
             )}
+          </div>
+
+          <div className="border-t border-[#d5dfd8] bg-[#f2f6f1] px-3.5 py-1.5 text-[10px] text-[#547063]">
+            点击卡片定位原文 · <kbd className="rounded bg-white px-1 py-0.5 shadow-2xs">↑</kbd>/
+            <kbd className="rounded bg-white px-1 py-0.5 shadow-2xs">↓</kbd> 切换 ·{" "}
+            <kbd className="rounded bg-white px-1 py-0.5 shadow-2xs">Enter</kbd> 采纳 ·{" "}
+            <kbd className="rounded bg-white px-1 py-0.5 shadow-2xs">Del</kbd> 忽略 ·{" "}
+            <kbd className="rounded bg-white px-1 py-0.5 shadow-2xs">Esc</kbd> 收起
           </div>
         </div>
       ) : (

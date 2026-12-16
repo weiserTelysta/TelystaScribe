@@ -55,7 +55,7 @@ impl PdfRenderWorker {
             };
             let (source, page, _seq, tx) = task;
             let result = pdf::render_page(&source, page).map(|rendered| {
-                let png = ai::encode_rgba_png(rendered.width, rendered.height, &rendered.rgba, 1600);
+                let png = ai::encode_rgba_png(rendered.width, rendered.height, &rendered.rgba, 2000);
                 format!("data:image/png;base64,{}", ai::base64_encode(&png))
             });
             let _ = tx.send(result);
