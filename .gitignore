@@ -1,0 +1,10 @@
+/target/
+/src-tauri/target/
+/web/node_modules/
+/web/dist/
+/.tmp/
+/jobs/
+/.env
+*.pdf
+/dist/
+.DS_Store

@@ -1,0 +1,88 @@
+name: Release Desktop App (macOS & Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify-core:
+    name: Core Rust Tests & Frontend Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Run Rust Core Unit Tests
+        run: cargo test --lib
+      - name: Typecheck & Build Web UI
+        working-directory: web
+        run: npm ci && npm run typecheck && npm run build
+
+  publish-tauri:
+    needs: verify-core
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: --target aarch64-apple-darwin
+            pdfium_dest: src-tauri/target/aarch64-apple-darwin/release
+          - platform: macos-13
+            args: --target x86_64-apple-darwin
+            pdfium_dest: src-tauri/target/x86_64-apple-darwin/release
+          - platform: windows-latest
+            args: --target x86_64-pc-windows-msvc
+            pdfium_dest: src-tauri/target/x86_64-pc-windows-msvc/release
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || (matrix.platform == 'macos-13' && 'x86_64-apple-darwin' || 'x86_64-pc-windows-msvc') }}
+
+      - name: Install Web Dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Fetch Pinned PDFium Runtime
+        run: python3 scripts/setup-pdfium.py ${{ matrix.pdfium_dest }}
+
+      - name: Build & Release Tauri App + Updater Manifest (latest.json)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Tauri Minisign updater signing (Phase 1 required for auto-update verification)
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Optional Phase 2 Apple Developer notarization hooks (leave empty for ad-hoc Phase 1)
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          projectPath: src-tauri
+          tagName: v__VERSION__
+          releaseName: "TelystaScribe v__VERSION__"
+          releaseBody: "请直接通过应用内「设置 → 检查远端更新」升级，或下载对应平台安装包。"
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}

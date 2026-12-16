@@ -1,0 +1,319 @@
+import { useCallback, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import {
+  BookOpen,
+  FileEdit,
+  Layers,
+  LayoutGrid,
+  ScanText,
+  Settings,
+} from "lucide-react";
+import { api } from "./lib/api";
+import type {
+  AiProofreadProgressEvent,
+  OcrProgressEvent,
+  ProjectDetail,
+  ProjectSummary,
+  QueueSnapshot,
+} from "./lib/types";
+import { LibraryView } from "./components/LibraryView";
+import { OcrStage } from "./components/OcrStage";
+import { ProofreadStage } from "./components/ProofreadStage";
+import { EpubStudioStage } from "./components/EpubStudioStage";
+import { QueueDrawer } from "./components/QueueDrawer";
+import { SettingsModal } from "./components/SettingsModal";
+
+type Stage = "ocr" | "proofread" | "studio";
+
+export default function App() {
+  const [library, setLibrary] = useState<ProjectSummary[]>([]);
+  const [loadingLib, setLoadingLib] = useState(false);
+  const [project, setProject] = useState<ProjectDetail | null>(null);
+  const [stage, setStage] = useState<Stage>("proofread");
+  const [jumpPage, setJumpPage] = useState<number | undefined>(undefined);
+
+  const [queue, setQueue] = useState<QueueSnapshot | null>(null);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [ocrEvents, setOcrEvents] = useState<Record<string, OcrProgressEvent>>({});
+  const [aiBookEvents, setAiBookEvents] = useState<
+    Record<string, AiProofreadProgressEvent>
+  >({});
+  const [toast, setToast] = useState<{ msg: string; error: boolean } | null>(null);
+
+  const notify = useCallback((msg: string, isError = false) => {
+    setToast({ msg, error: isError });
+  }, []);
+
+  const refreshLibrary = useCallback(async () => {
+    setLoadingLib(true);
+    try {
+      setLibrary(await api.listLibrary());
+    } catch (e) {
+      notify(String(e), true);
+    } finally {
+      setLoadingLib(false);
+    }
+  }, [notify]);
+
+  const refreshQueue = useCallback(async () => {
+    try {
+      setQueue(await api.getQueueState());
+    } catch {
+      // Ignore if queue unavailable
+    }
+  }, []);
+
+  const refreshCurrentProject = useCallback(async () => {
+    if (!project) return;
+    try {
+      const updated = await api.openProject(project.root);
+      setProject(updated);
+    } catch (e) {
+      notify(String(e), true);
+    }
+  }, [project, notify]);
+
+  useEffect(() => {
+    void refreshLibrary();
+    void refreshQueue();
+  }, [refreshLibrary, refreshQueue]);
+
+  // Listen to backend Tauri events for OCR progress & background batch queue updates
+  useEffect(() => {
+    const unlistenOcr = listen<OcrProgressEvent>("ocr-progress", (ev) => {
+      const payload = ev.payload;
+      setOcrEvents((prev) => ({ ...prev, [payload.root]: payload }));
+      if (payload.finished) {
+        if (payload.error) {
+          notify(payload.error, true);
+        } else {
+          notify(payload.message, false);
+        }
+        void refreshLibrary();
+        setProject((curr) => {
+          if (curr && curr.root === payload.root) {
+            void api.openProject(curr.root).then(setProject);
+          }
+          return curr;
+        });
+      }
+    });
+    const unlistenQueue = listen<QueueSnapshot>("queue-updated", (ev) => {
+      setQueue(ev.payload);
+    });
+    const unlistenAiBook = listen<AiProofreadProgressEvent>(
+      "ai-proofread-progress",
+      (ev) => {
+        const p = ev.payload;
+        setAiBookEvents((prev) => ({ ...prev, [p.root]: p }));
+        setProject((curr) => {
+          if (curr && curr.root === p.root) {
+            void api.openProject(curr.root).then(setProject);
+          }
+          return curr;
+        });
+        if (p.finished) {
+          notify(p.error ?? p.message, Boolean(p.error));
+        }
+      }
+    );
+    return () => {
+      void unlistenOcr.then((f) => f());
+      void unlistenQueue.then((f) => f());
+      void unlistenAiBook.then((f) => f());
+    };
+  }, [notify, refreshLibrary]);
+
+  const openProjectByRoot = async (root: string) => {
+    try {
+      const detail = await api.openProject(root);
+      setProject(detail);
+      setStage(detail.source_kind === "standalone" ? "studio" : "proofread");
+    } catch (e) {
+      notify(String(e), true);
+    }
+  };
+
+  const activeOcr = project ? ocrEvents[project.root] ?? null : null;
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-[#f4f6f2]">
+      {/* Global Top Bar */}
+      <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-[#d5dfd8] bg-[#fafbf8] px-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <button
+            onClick={() => {
+              setProject(null);
+              void refreshLibrary();
+            }}
+            className="flex items-center gap-2 text-lg font-bold tracking-tight text-[#173c30] hover:text-[#1f5d4b]"
+          >
+            <BookOpen className="h-5 w-5 text-[#1f5d4b]" />
+            TelystaScribe
+          </button>
+
+          {project && (
+            <>
+              <span className="text-[#c6d4cb]">/</span>
+              <button
+                onClick={() => {
+                  setProject(null);
+                  void refreshLibrary();
+                }}
+                className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-[#547063] hover:bg-[#edf3ee]"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                书库
+              </button>
+              <span className="max-w-[200px] truncate text-sm font-semibold text-[#173c30]">
+                {project.meta.title || project.title}
+              </span>
+
+              {/* 3-Stage Pipeline Tabs */}
+              <nav className="ml-2 flex items-center rounded-lg border border-[#d5dfd8] bg-[#eff4f0] p-0.5 text-xs">
+                {project.source_kind !== "standalone" && (
+                  <button
+                    onClick={() => setStage("ocr")}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
+                      stage === "ocr"
+                        ? "bg-white text-[#173c30] shadow-xs"
+                        : "text-[#547063] hover:text-[#173c30]"
+                    }`}
+                  >
+                    <ScanText className="h-3.5 w-3.5" />
+                    ① 识别管理
+                  </button>
+                )}
+                <button
+                  onClick={() => setStage("proofread")}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
+                    stage === "proofread"
+                      ? "bg-white text-[#173c30] shadow-xs"
+                      : "text-[#547063] hover:text-[#173c30]"
+                  }`}
+                >
+                  <FileEdit className="h-3.5 w-3.5" />
+                  {project.source_kind === "standalone" ? "① 文稿校对" : "② 图文校对"}
+                </button>
+                <button
+                  onClick={() => setStage("studio")}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
+                    stage === "studio"
+                      ? "bg-white text-[#173c30] shadow-xs"
+                      : "text-[#547063] hover:text-[#173c30]"
+                  }`}
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  {project.source_kind === "standalone" ? "② EPUB 排版" : "③ EPUB 排版"}
+                </button>
+              </nav>
+            </>
+          )}
+        </div>
+
+        {/* Right Global Controls: Background Queue Capsule + Settings */}
+        <div className="flex shrink-0 items-center gap-2 text-xs">
+          <button
+            onClick={() => setQueueOpen(true)}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium ${
+              queue?.running
+                ? "border-[#246f5a] bg-[#e3f2eb] text-[#1c5e4b]"
+                : "border-[#c6d4cb] bg-white text-[#264d3e] hover:bg-[#edf3ee]"
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+            {queue?.running
+              ? `后台队列运行中 (${queue.tasks.length})`
+              : `后台队列 (${queue?.tasks.length ?? 0})`}
+          </button>
+
+          <button
+            onClick={() => setSettingsOpen(true)}
+            className="inline-flex items-center gap-1 rounded-md border border-[#c6d4cb] bg-white px-2.5 py-1 text-[#264d3e] hover:bg-[#edf3ee]"
+          >
+            <Settings className="h-3.5 w-3.5" />
+            设置与 AI
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content Area */}
+      <main className="flex-1 overflow-hidden">
+        {!project ? (
+          <LibraryView
+            projects={library}
+            loading={loadingLib}
+            onRefresh={refreshLibrary}
+            onOpenProject={(detail, initial) => {
+              setProject(detail);
+              setJumpPage(undefined);
+              setStage(initial ?? (detail.source_kind === "standalone" ? "studio" : "proofread"));
+            }}
+            onOpenQueue={() => setQueueOpen(true)}
+            onNotify={notify}
+          />
+        ) : stage === "ocr" ? (
+          <OcrStage
+            project={project}
+            ocrProgress={activeOcr}
+            onRefreshProject={refreshCurrentProject}
+            onGoProofread={(page) => {
+              setJumpPage(page);
+              setStage("proofread");
+            }}
+            onNotify={notify}
+          />
+        ) : stage === "proofread" ? (
+          <ProofreadStage
+            project={project}
+            initialPage={jumpPage}
+            bookAiProgress={aiBookEvents[project.root] ?? null}
+            onReviewStateChange={(review_state) =>
+              setProject((p) => (p ? { ...p, review_state } : p))
+            }
+            onNotify={notify}
+          />
+        ) : (
+          <EpubStudioStage
+            project={project}
+            onJumpToProofread={(page) => {
+              setJumpPage(page);
+              setStage("proofread");
+            }}
+            onNotify={notify}
+            onProjectUpdated={refreshCurrentProject}
+          />
+        )}
+      </main>
+
+      {/* Bottom Status Bar */}
+      <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[#d5dfd8] bg-[#edf1eb] px-4 text-xs">
+        <span className={toast?.error ? "text-[#932e26]" : "text-[#456056]"}>
+          {toast?.msg ?? "就绪。"}
+        </span>
+        <span className="text-[#547063]">
+          TelystaScribe v0.3.0 · 历史文献校对与独立 EPUB 3 排版工作台
+        </span>
+      </footer>
+
+      {/* Non-blocking Background Queue Drawer */}
+      <QueueDrawer
+        openDrawer={queueOpen}
+        queue={queue}
+        currentProject={project}
+        onClose={() => setQueueOpen(false)}
+        onOpenProject={openProjectByRoot}
+        onNotify={notify}
+        onRefreshQueue={refreshQueue}
+      />
+
+      {/* Settings, Multi-Provider AI & Auto-Updater Modal */}
+      <SettingsModal
+        openModal={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onNotify={notify}
+      />
+    </div>
+  );
+}

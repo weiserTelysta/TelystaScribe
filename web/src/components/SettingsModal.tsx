@@ -1,0 +1,688 @@
+import { useEffect, useState } from "react";
+import { check } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
+import {
+  AlertCircle,
+  CheckCircle2,
+  DownloadCloud,
+  KeyRound,
+  Plus,
+  RefreshCw,
+  Trash2,
+  X,
+} from "lucide-react";
+import { api } from "../lib/api";
+import type {
+  AiConfig,
+  AiConfigSnapshot,
+  ConnectionCheck,
+  OcrConfig,
+  OcrEngineKind,
+  ProviderConfig,
+  ProviderPreset,
+  RoleTarget,
+} from "../lib/types";
+
+interface Props {
+  openModal: boolean;
+  onClose: () => void;
+  onNotify: (msg: string, isError?: boolean) => void;
+}
+
+export function SettingsModal({ openModal, onClose, onNotify }: Props) {
+  const [presets, setPresets] = useState<ProviderPreset[]>([]);
+  const [snapshot, setSnapshot] = useState<AiConfigSnapshot | null>(null);
+  const [paddleToken, setPaddleToken] = useState("");
+  const [selectedPresetId, setSelectedPresetId] = useState("deepseek");
+  const [keyInputs, setKeyInputs] = useState<Record<string, string>>({});
+  const [keyStatus, setKeyStatus] = useState<
+    Record<string, { ok: boolean; text: string }>
+  >({});
+  const [savingKeyId, setSavingKeyId] = useState<string | null>(null);
+  const [checks, setChecks] = useState<Record<string, ConnectionCheck>>({});
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const [modalNotice, setModalNotice] = useState<{ ok: boolean; text: string } | null>(
+    null
+  );
+
+  const [updateStatus, setUpdateStatus] = useState<string>("尚未检查更新");
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+
+  const showNotice = (text: string, ok = true) => {
+    setModalNotice({ ok, text });
+    onNotify(text, !ok);
+  };
+
+  const load = async () => {
+    try {
+      const [p, s] = await Promise.all([api.getAiPresets(), api.getAiConfig()]);
+      setPresets(p);
+      setSnapshot(s);
+    } catch (e) {
+      showNotice(String(e), false);
+    }
+  };
+
+  useEffect(() => {
+    if (openModal) {
+      setModalNotice(null);
+      void load();
+    }
+  }, [openModal]);
+
+  if (!openModal || !snapshot) return null;
+
+  const buildConfig = (patch: Partial<AiConfig>): AiConfig => ({
+    providers: patch.providers ?? snapshot.providers.map((x) => x.config),
+    roles: patch.roles ?? snapshot.roles,
+    ocr: patch.ocr ?? snapshot.ocr,
+  });
+
+  const saveConfigObject = async (next: AiConfig) => {
+    try {
+      await api.saveAiConfig(next);
+      await load();
+    } catch (e) {
+      showNotice(String(e), false);
+    }
+  };
+
+  const updateOcr = async (patch: Partial<OcrConfig>) => {
+    await saveConfigObject(buildConfig({ ocr: { ...snapshot.ocr, ...patch } }));
+  };
+
+  const addProviderFromPreset = async () => {
+    const preset = presets.find((p) => p.id === selectedPresetId);
+    if (!preset) return;
+    const id = `${preset.id}-${Date.now().toString(36).slice(-4)}`;
+    const nextProvider: ProviderConfig = {
+      id,
+      name: preset.name,
+      preset_id: preset.id,
+      protocol: preset.protocol,
+      base_url: preset.default_base_url,
+      default_model: preset.suggested_models[0] ?? "",
+      api_key_env: preset.default_env_var,
+      requires_key: preset.requires_key,
+    };
+    const nextProviders = [...snapshot.providers.map((x) => x.config), nextProvider];
+    const nextRoles = { ...snapshot.roles };
+    // Auto-bind proofread if empty so user doesn't have to hunt for it
+    if (!nextRoles.proofread && nextProvider.default_model) {
+      nextRoles.proofread = {
+        provider_id: nextProvider.id,
+        model: nextProvider.default_model,
+      };
+    }
+    await saveConfigObject(buildConfig({ providers: nextProviders, roles: nextRoles }));
+    showNotice(`已添加 ${preset.name} 配置槽。`);
+  };
+
+  const updateProvider = async (idx: number, patch: Partial<ProviderConfig>) => {
+    const list = snapshot.providers.map((x, i) =>
+      i === idx ? { ...x.config, ...patch } : x.config
+    );
+    await saveConfigObject(buildConfig({ providers: list }));
+  };
+
+  const removeProvider = async (id: string) => {
+    await api.deleteProviderKey(id).catch(() => {});
+    const list = snapshot.providers
+      .filter((x) => x.config.id !== id)
+      .map((x) => x.config);
+    const cleanRole = (r: RoleTarget | null) =>
+      r && r.provider_id === id ? null : r;
+    const nextOcr =
+      snapshot.ocr.vision_provider_id === id
+        ? { ...snapshot.ocr, vision_provider_id: null }
+        : snapshot.ocr;
+    await saveConfigObject(
+      buildConfig({
+        providers: list,
+        roles: {
+          proofread: cleanRole(snapshot.roles.proofread),
+          structure: cleanRole(snapshot.roles.structure),
+          vision: cleanRole(snapshot.roles.vision),
+        },
+        ocr: nextOcr,
+      })
+    );
+    showNotice("已删除该服务商配置及其密钥。");
+  };
+
+  const saveKey = async (providerId: string) => {
+    const raw = keyInputs[providerId]?.trim();
+    if (!raw) {
+      setKeyStatus((prev) => ({
+        ...prev,
+        [providerId]: { ok: false, text: "请先粘贴 API Key。" },
+      }));
+      return;
+    }
+    setSavingKeyId(providerId);
+    try {
+      await api.saveProviderKey(providerId, raw);
+      setKeyInputs((prev) => ({ ...prev, [providerId]: "" }));
+      setKeyStatus((prev) => ({
+        ...prev,
+        [providerId]: { ok: true, text: "API Key 已加密存入系统凭据库。" },
+      }));
+      await load();
+      showNotice("API Key 已加密存入系统凭据库。");
+    } catch (e) {
+      const err = String(e);
+      setKeyStatus((prev) => ({
+        ...prev,
+        [providerId]: { ok: false, text: err },
+      }));
+      showNotice(err, false);
+    } finally {
+      setSavingKeyId(null);
+    }
+  };
+
+  const runTest = async (provider: ProviderConfig) => {
+    setTestingId(provider.id);
+    try {
+      const res = await api.testAiProvider(provider);
+      setChecks((prev) => ({ ...prev, [provider.id]: res }));
+      showNotice(res.message, res.ok);
+    } catch (e) {
+      showNotice(String(e), false);
+    } finally {
+      setTestingId(null);
+    }
+  };
+
+  const updateRole = async (
+    role: "proofread" | "structure" | "vision",
+    providerId: string,
+    model?: string
+  ) => {
+    if (!providerId) {
+      await saveConfigObject(
+        buildConfig({ roles: { ...snapshot.roles, [role]: null } })
+      );
+      return;
+    }
+    const prov = snapshot.providers.find((p) => p.config.id === providerId)?.config;
+    const chosenModel = model ?? prov?.default_model ?? "";
+    await saveConfigObject(
+      buildConfig({
+        roles: {
+          ...snapshot.roles,
+          [role]: { provider_id: providerId, model: chosenModel },
+        },
+      })
+    );
+  };
+
+  const checkForAppUpdate = async () => {
+    setCheckingUpdate(true);
+    setUpdateStatus("正在检查 GitHub Releases 最新版本…");
+    try {
+      const update = await check();
+      if (!update) {
+        setUpdateStatus("当前已是最新版本。");
+        return;
+      }
+      setUpdateStatus(`发现新版本 ${update.version}，正在下载并校验签名…`);
+      await update.downloadAndInstall();
+      setUpdateStatus("更新已安装，正在重启应用…");
+      await relaunch();
+    } catch (e) {
+      setUpdateStatus(`检查更新失败：${e}`);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4">
+      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-[#f4f6f2] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-[#d5dfd8] bg-[#fafbf8] px-5 py-3.5">
+          <div>
+            <h2 className="text-base font-semibold text-[#173c30]">
+              设置 · OCR 引擎选择、多平台 AI 服务与远端更新
+            </h2>
+            <p className="text-xs text-[#547063]">
+              所有 API Key 均分槽存入操作系统凭据库（钥匙串 / 凭据管理器），配置文件仅保存非敏感参数
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="rounded p-1.5 text-[#547063] hover:bg-[#e8efe9]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Inline modal feedback banner (always visible inside the modal) */}
+        {modalNotice && (
+          <div
+            className={`flex items-center gap-2 border-b px-5 py-2 text-xs ${
+              modalNotice.ok
+                ? "border-[#c3dfd0] bg-[#e8f5ee] text-[#185945]"
+                : "border-[#e8c6be] bg-[#fceee9] text-[#9a3520]"
+            }`}
+          >
+            {modalNotice.ok ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            ) : (
+              <AlertCircle className="h-4 w-4 shrink-0" />
+            )}
+            <span className="flex-1">{modalNotice.text}</span>
+            <button onClick={() => setModalNotice(null)} className="opacity-70 hover:opacity-100">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        <div className="flex-1 space-y-5 overflow-y-auto p-5 text-xs">
+          {/* 1. Selectable OCR Engine */}
+          <section className="rounded-lg border border-[#d5dfd8] bg-white p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-[#173c30]">
+                1. 默认 OCR 识别引擎（支持切换 PaddleOCR 或多模态 AI 视觉 OCR）
+              </span>
+              <div className="inline-flex rounded border border-[#c6d4cb] bg-[#f4f7f5] p-0.5">
+                {(
+                  [
+                    ["paddle_ocr", "PaddleOCR-VL-1.8（推荐版面解析）"],
+                    ["ai_vision", "AI 多模态视觉 OCR（使用已配置 AI 模型）"],
+                  ] as [OcrEngineKind, string][]
+                ).map(([kind, label]) => (
+                  <button
+                    key={kind}
+                    onClick={() => updateOcr({ engine: kind })}
+                    className={`rounded px-2.5 py-1 text-xs ${
+                      snapshot.ocr.engine === kind
+                        ? "bg-[#1f5d4b] font-medium text-white"
+                        : "text-[#456056] hover:text-[#173c30]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {snapshot.ocr.engine === "paddle_ocr" ? (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between text-[11px] text-[#547063]">
+                  <span>百度 AI Studio 异步版面识别接口（支持自动拆批、插图提取、脚注定位与断点续跑）</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 ${
+                      snapshot.paddle_saved
+                        ? "bg-[#e3f2eb] text-[#1c5e4b]"
+                        : "bg-[#f4eee3] text-[#8a5d17]"
+                    }`}
+                  >
+                    {snapshot.paddle_saved ? "Token 已存入系统凭据库" : "未配置 Token"}
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    value={paddleToken}
+                    onChange={(e) => setPaddleToken(e.target.value)}
+                    onKeyDown={async (e) => {
+                      if (e.key === "Enter" && paddleToken.trim()) {
+                        try {
+                          await api.savePaddleKey(paddleToken);
+                          setPaddleToken("");
+                          await load();
+                          showNotice("PaddleOCR Access Token 已存入系统凭据库。");
+                        } catch (err) {
+                          showNotice(String(err), false);
+                        }
+                      }
+                    }}
+                    placeholder="从 Bitwarden 粘贴 AI Studio Access Token"
+                    className="flex-1 rounded border border-[#c6d4cb] px-2.5 py-1.5"
+                  />
+                  <button
+                    disabled={!paddleToken.trim()}
+                    onClick={async () => {
+                      try {
+                        await api.savePaddleKey(paddleToken);
+                        setPaddleToken("");
+                        await load();
+                        showNotice("PaddleOCR Access Token 已存入系统凭据库。");
+                      } catch (e) {
+                        showNotice(String(e), false);
+                      }
+                    }}
+                    className="rounded bg-[#1f5d4b] px-3.5 py-1.5 font-medium text-white hover:bg-[#184b3c] disabled:opacity-40"
+                  >
+                    保存凭据
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5 rounded-md border border-[#dce6df] bg-[#fafbf9] p-3">
+                <p className="text-[11px] text-[#547063]">
+                  使用下方已配置的任意多模态 AI 服务商（如 Gemini 2.5 Flash/Pro、Claude、GPT-4o、Qwen-VL、GLM-4V 或本地 Ollama 视觉模型）逐页渲染扫描图并转录为 Markdown，无需百度 AI Studio Token。
+                </p>
+                <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                  <label className="block">
+                    <span className="text-[11px] text-[#547063]">视觉 OCR 服务商</span>
+                    <select
+                      value={snapshot.ocr.vision_provider_id ?? ""}
+                      onChange={(e) => {
+                        const pid = e.target.value || null;
+                        const prov = snapshot.providers.find(
+                          (p) => p.config.id === pid
+                        )?.config;
+                        void updateOcr({
+                          vision_provider_id: pid,
+                          vision_model: prov?.default_model ?? snapshot.ocr.vision_model,
+                        });
+                      }}
+                      className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1"
+                    >
+                      <option value="">（复用下方「破损疑页看图复核」绑定）</option>
+                      {snapshot.providers.map((p) => (
+                        <option key={p.config.id} value={p.config.id}>
+                          {p.config.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] text-[#547063]">视觉 OCR 模型名</span>
+                    <input
+                      value={snapshot.ocr.vision_model ?? ""}
+                      onChange={(e) =>
+                        void updateOcr({ vision_model: e.target.value })
+                      }
+                      placeholder="如 gemini-2.5-flash / qwen-vl-max / qwen2.5vl:7b"
+                      className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* 2. Multi-provider AI configurations */}
+          <section className="rounded-lg border border-[#d5dfd8] bg-white p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-[#173c30]">
+                2. 多平台 AI 服务商（内置主流厂商预设 + 本地 Ollama / LM Studio）
+              </span>
+              <div className="flex items-center gap-2">
+                <select
+                  value={selectedPresetId}
+                  onChange={(e) => setSelectedPresetId(e.target.value)}
+                  className="rounded border border-[#c6d4cb] px-2 py-1"
+                >
+                  {presets.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  onClick={addProviderFromPreset}
+                  className="inline-flex items-center gap-1 rounded bg-[#1f5d4b] px-3 py-1 font-medium text-white hover:bg-[#184b3c]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  添加服务商
+                </button>
+              </div>
+            </div>
+
+            {snapshot.providers.length === 0 ? (
+              <p className="py-4 text-center text-[#547063]">
+                尚未添加 AI 服务商。可从右上角选择主流厂商一键创建配置槽。
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {snapshot.providers.map(({ config, key_source }, idx) => {
+                  const checkRes = checks[config.id];
+                  const kStat = keyStatus[config.id];
+                  const preset = presets.find((p) => p.id === config.preset_id);
+                  return (
+                    <div
+                      key={config.id}
+                      className="rounded-lg border border-[#dce6df] bg-[#fafbf9] p-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <input
+                            value={config.name}
+                            onChange={(e) =>
+                              updateProvider(idx, { name: e.target.value })
+                            }
+                            className="w-40 rounded border border-[#c6d4cb] bg-white px-2 py-0.5 font-medium"
+                          />
+                          <span className="rounded bg-[#eef3ef] px-1.5 py-0.5 font-mono text-[10px] text-[#456056]">
+                            {config.protocol}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] ${
+                              key_source !== "none"
+                                ? "bg-[#e3f2eb] text-[#1c5e4b]"
+                                : config.requires_key
+                                  ? "bg-[#f8efe2] text-[#8a5d17]"
+                                  : "bg-[#eef3ef] text-[#547063]"
+                            }`}
+                          >
+                            {key_source === "keyring"
+                              ? "Key 已存入系统凭据库"
+                              : key_source === "env"
+                                ? `读取环境变量 (${config.api_key_env})`
+                                : config.requires_key
+                                  ? "Key 未配置"
+                                  : "本地服务无需密钥"}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            disabled={testingId === config.id}
+                            onClick={() => runTest(config)}
+                            className="inline-flex items-center gap-1 rounded border border-[#c6d4cb] bg-white px-2.5 py-1 hover:bg-[#edf3ee]"
+                          >
+                            <RefreshCw
+                              className={`h-3 w-3 ${
+                                testingId === config.id ? "animate-spin" : ""
+                              }`}
+                            />
+                            测试连接 / 拉取模型
+                          </button>
+                          <button
+                            onClick={() => removeProvider(config.id)}
+                            className="rounded border border-[#e3c7be] p-1 text-[#9e3f27] hover:bg-[#fdf2ef]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5 grid grid-cols-1 gap-2 md:grid-cols-3">
+                        <label className="block">
+                          <span className="text-[11px] text-[#547063]">Base URL</span>
+                          <input
+                            value={config.base_url}
+                            onChange={(e) =>
+                              updateProvider(idx, { base_url: e.target.value })
+                            }
+                            className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="text-[11px] text-[#547063]">默认模型</span>
+                          <input
+                            list={`models-${config.id}`}
+                            value={config.default_model}
+                            onChange={(e) =>
+                              updateProvider(idx, { default_model: e.target.value })
+                            }
+                            className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
+                          />
+                          <datalist id={`models-${config.id}`}>
+                            {[
+                              ...(checkRes?.models ?? []),
+                              ...(preset?.suggested_models ?? []),
+                            ].map((m) => (
+                              <option key={m} value={m} />
+                            ))}
+                          </datalist>
+                        </label>
+                        <label className="block">
+                          <span className="text-[11px] text-[#547063]">
+                            可选环境变量回退
+                          </span>
+                          <input
+                            value={config.api_key_env ?? ""}
+                            onChange={(e) =>
+                              updateProvider(idx, {
+                                api_key_env: e.target.value.trim() || null,
+                              })
+                            }
+                            placeholder="如 DEEPSEEK_API_KEY"
+                            className="mt-0.5 w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="mt-2 flex gap-2">
+                        <input
+                          type="password"
+                          value={keyInputs[config.id] ?? ""}
+                          onChange={(e) =>
+                            setKeyInputs((prev) => ({
+                              ...prev,
+                              [config.id]: e.target.value,
+                            }))
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") void saveKey(config.id);
+                          }}
+                          placeholder="从 Bitwarden 粘贴该平台 API Key，回车或点右侧按钮存入系统凭据库"
+                          className="flex-1 rounded border border-[#c6d4cb] bg-white px-2 py-1"
+                        />
+                        <button
+                          type="button"
+                          disabled={
+                            savingKeyId === config.id || !keyInputs[config.id]?.trim()
+                          }
+                          onClick={() => void saveKey(config.id)}
+                          className="inline-flex items-center gap-1 rounded bg-[#1f5d4b] px-3 py-1 font-medium text-white hover:bg-[#184b3c] disabled:opacity-40"
+                        >
+                          <KeyRound className="h-3 w-3" />
+                          {savingKeyId === config.id ? "保存中…" : "存入凭据库"}
+                        </button>
+                      </div>
+
+                      {kStat && (
+                        <div
+                          className={`mt-1.5 flex items-center gap-1.5 text-[11px] ${
+                            kStat.ok ? "text-[#1b5e49]" : "text-[#9e3f27]"
+                          }`}
+                        >
+                          {kStat.ok ? (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          ) : (
+                            <AlertCircle className="h-3.5 w-3.5" />
+                          )}
+                          {kStat.text}
+                        </div>
+                      )}
+
+                      {checkRes && (
+                        <div
+                          className={`mt-1.5 flex items-center gap-1.5 text-[11px] ${
+                            checkRes.ok ? "text-[#1b5e49]" : "text-[#9e3f27]"
+                          }`}
+                        >
+                          {checkRes.ok ? (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          ) : (
+                            <AlertCircle className="h-3.5 w-3.5" />
+                          )}
+                          {checkRes.message}（{checkRes.latency_ms} ms）
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* 3. Task-Role Model Routing */}
+          <section className="rounded-lg border border-[#d5dfd8] bg-white p-4">
+            <div className="mb-3 font-semibold text-[#173c30]">
+              3. 按任务角色绑定模型（审阅式辅助，绝不静默改稿）
+            </div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              {(
+                [
+                  ["proofread", "文本校勘建议 (Proofread)"],
+                  ["structure", "结构排版建议 (Structure)"],
+                  ["vision", "破损疑页看图复核 (Vision)"],
+                ] as const
+              ).map(([role, label]) => {
+                const current = snapshot.roles[role];
+                return (
+                  <div
+                    key={role}
+                    className="space-y-1.5 rounded border border-[#dce6df] bg-[#fafbf9] p-2.5"
+                  >
+                    <div className="font-medium text-[#173c30]">{label}</div>
+                    <select
+                      value={current?.provider_id ?? ""}
+                      onChange={(e) => updateRole(role, e.target.value)}
+                      className="w-full rounded border border-[#c6d4cb] bg-white px-2 py-1"
+                    >
+                      <option value="">未绑定</option>
+                      {snapshot.providers.map((p) => (
+                        <option key={p.config.id} value={p.config.id}>
+                          {p.config.name}
+                        </option>
+                      ))}
+                    </select>
+                    {current && (
+                      <input
+                        value={current.model}
+                        onChange={(e) =>
+                          updateRole(role, current.provider_id, e.target.value)
+                        }
+                        placeholder="模型名"
+                        className="w-full rounded border border-[#c6d4cb] bg-white px-2 py-1 font-mono text-[11px]"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* 4. Remote Auto-Update */}
+          <section className="rounded-lg border border-[#d5dfd8] bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-semibold text-[#173c30]">
+                  4. 应用版本与远端自动更新（GitHub Releases + Minisign 验签）
+                </div>
+                <p className="mt-0.5 text-[11px] text-[#547063]">
+                  当前版本 v0.3.0 · {updateStatus}
+                </p>
+              </div>
+              <button
+                disabled={checkingUpdate}
+                onClick={checkForAppUpdate}
+                className="inline-flex items-center gap-1.5 rounded bg-[#1f5d4b] px-3.5 py-1.5 font-medium text-white hover:bg-[#184b3c] disabled:opacity-40"
+              >
+                <DownloadCloud className="h-4 w-4" />
+                {checkingUpdate ? "检查中…" : "检查远端更新"}
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

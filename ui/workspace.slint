@@ -1,0 +1,408 @@
+import { Button, ComboBox, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
+import {TaskPanel, QueueRow} from "tasks.slint";
+export {QueueRow}
+
+component Rule inherits Rectangle {
+    height: 1px;
+    background: #d7ded8;
+}
+
+component StatusText inherits Text {
+    color: #456056;
+    font-size: 13px;
+    vertical-alignment: center;
+}
+
+export component Workspace inherits Window {
+    title: "TelystaScribe";
+    preferred-width: 1190px;
+    preferred-height: 850px;
+    min-width: 910px;
+    min-height: 540px;
+    background: #f4f6f2;
+    in property <string> ui-font;
+    default-font-family: ui-font;
+    default-font-size: 14px;
+
+    in property <bool> has-project;
+    in property <bool> has-import;
+    in property <bool> busy;
+    in property <bool> queue-enabled;
+    in-out property <bool> show-queue;
+    in property <bool> processing;
+    in property <bool> queue-running;
+    in property <bool> queue-ready;
+    in property <[QueueRow]> task-rows;
+    in property <string> queue-summary;
+    in property <string> destination;
+    in-out property <int> batch-direction;
+    in-out property <int> batch-limit:3;
+    callback pick-books();
+    callback add-current();
+    callback queue-toggle();
+    callback pick-destination();
+    callback task-action(int,string);
+    in property <string> review-label;
+    callback review-step(bool);
+    in property <bool> ocr-active;
+    in property <bool> can-previous;
+    in property <bool> can-next;
+    in property <bool> has-preview;
+    in property <bool> page-pending;
+    in property <bool> page-editable;
+    in property <bool> token-saved;
+    in property <bool> can-export;
+    in property <bool> has-ocr-history;
+    in property <bool> status-error;
+    in property <string> project-title;
+    in property <string> import-title;
+    in property <string> progress-label;
+    in property <string> page-label;
+    in property <string> status: "导入扫描 PDF，或打开已有项目。";
+    in property <string> preview-status;
+    in property <string> edit-status;
+    in property <float> progress;
+    in property <float> aspect: 0.71;
+    in property <image> page-preview;
+    in-out property <int> writing-mode;
+    in-out property <int> boundary;
+    in property <string> previous-tail;
+    in-out property <string> document-text;
+    in-out property <string> page-number;
+    in-out property <string> import-range;
+    in-out property <string> import-book-title;
+
+    in-out property <bool> show-credentials;
+    property <string> token;
+    property <float> zoom: 1;
+    property <int> zoom-label: round(zoom * 100);
+
+    callback pick-pdf();
+    callback pick-project();
+    callback cancel-import();
+    callback create-project(string, string);
+    callback pick-ocr-result();
+    callback run-ocr();
+    callback check-credential();
+    callback save-token(string);
+    callback export-book();
+    callback export-markdown();
+    callback set-boundary(int);
+    callback step-page(int);
+    callback goto-page(string);
+    callback save-text(string);
+    callback change-writing-mode(bool);
+
+    VerticalLayout {
+        spacing: 0px;
+        Rectangle {
+            height: 68px;
+            background: #fafbf8;
+            HorizontalLayout {
+                padding-left: 22px;
+                padding-right: 22px;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 10px;
+                Text {
+                    text: "TelystaScribe";
+                    color: #173c30;
+                    font-size: 24px;
+                    font-weight: 690;
+                    vertical-alignment: center;
+                }
+                Rectangle { min-width: 12px; }
+                Button {
+                    text: root.show-queue ? "返回校对" : "任务中心";
+                    enabled:root.queue-enabled && !root.busy && !root.ocr-active && !root.processing && !root.has-import;
+                    clicked => {root.show-queue=!root.show-queue;}
+                }
+                if !root.show-queue: Button { text: "导入 PDF"; enabled: !root.busy && !root.ocr-active; clicked => { root.pick-pdf(); } }
+                if !root.show-queue: Button { text: "打开项目"; enabled: !root.busy && !root.ocr-active; clicked => { root.pick-project(); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    text: root.show-credentials ? "收起凭据设置" : "OCR 凭据";
+                    enabled: !root.processing;
+                    clicked => {
+                        root.show-credentials = !root.show-credentials;
+                        if (root.show-credentials) { root.check-credential(); }
+                        else { root.token = ""; }
+                    }
+                }
+                if !root.show-queue: Button { text: "导出 Markdown"; enabled: root.can-export && !root.busy && !root.ocr-active; clicked => { root.export-markdown(); } }
+                if !root.show-queue: Button { text: "导出 EPUB"; primary: root.can-export; enabled: root.can-export && !root.busy && !root.ocr-active; clicked => { root.export-book(); } }
+            }
+        }
+        Rule {}
+        if root.show-credentials: Rectangle {
+            height: 58px;
+            background: #e9f0e9;
+            HorizontalLayout {
+                padding-left: 22px;
+                padding-right: 22px;
+                spacing: 10px;
+                Text { text: "PaddleOCR-VL-1.8"; color: #173c30; vertical-alignment: center; font-weight: 600; }
+                LineEdit {
+                    text <=> root.token;
+                    input-type: password;
+                    placeholder-text: "从 Bitwarden 粘贴 Access Token";
+                    horizontal-stretch: 1;
+                    accepted(value) => { root.save-token(value); root.token = ""; }
+                }
+                Button {
+                    text: "保存至系统凭据库";
+                    enabled: root.token != "" && !root.ocr-active;
+                    clicked => { root.save-token(root.token); root.token = ""; }
+                }
+                StatusText { text: root.token-saved ? "已保存" : "未配置"; }
+            }
+        }
+        if root.has-import: Rectangle {
+            height: 132px;
+            background: #edf2ec;
+            VerticalLayout {
+                padding-left: 22px;
+                padding-right: 22px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 8px;
+                Text { text: root.import-title; color: #173c30; font-size: 16px; font-weight: 650; overflow: elide; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    StatusText { text: "书名"; }
+                    LineEdit { text <=> root.import-book-title; horizontal-stretch: 1; }
+                    StatusText { text: "原 PDF 页码"; }
+                    LineEdit { text <=> root.import-range; preferred-width: 160px; placeholder-text: "例如 4,20,100"; }
+                    Button { text: "取消"; enabled: !root.busy; clicked => { root.cancel-import(); } }
+                    Button {
+                        text: "创建项目";
+                        primary: true;
+                        enabled: !root.busy;
+                        clicked => { root.create-project(root.import-book-title, root.import-range); }
+                    }
+                }
+                StatusText { text: "留空处理整本。可用逗号选页，用连字符输入范围。"; }
+            }
+        }
+        if root.show-queue: TaskPanel {
+            rows:root.task-rows;
+            locked:root.processing || root.busy;
+            busy:root.processing;
+            running:root.queue-running;
+            can-start:root.queue-ready;
+            has-project:root.has-project;
+            destination:root.destination;
+            summary:root.queue-summary;
+            direction <=> root.batch-direction;
+            limit <=> root.batch-limit;
+            pick-books()=>{root.pick-books();}
+            add-current()=>{root.add-current();}
+            pick-destination()=>{root.pick-destination();}
+            toggle()=>{root.queue-toggle();}
+            action(index,act)=>{root.task-action(index,act);}
+        }
+        if root.has-project && !root.show-queue: Rectangle {
+            height: 96px;
+            background: #fafbf8;
+            VerticalLayout {
+                padding-left: 22px;
+                padding-right: 22px;
+                padding-top: 9px;
+                padding-bottom: 10px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 13px;
+                    Text {
+                        text: root.project-title; font-size: 19px; color: #152f27;
+                        font-weight: 660; vertical-alignment: center; overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    ComboBox {
+                        model: ["横排 EPUB", "竖排 EPUB"];
+                        current-index <=> root.writing-mode;
+                        enabled: !root.busy;
+                        selected(value) => { root.change-writing-mode(self.current-index == 1); }
+                    }
+                    Button { text: "载入已有 OCR"; enabled: !root.busy && !root.ocr-active; clicked => { root.pick-ocr-result(); } }
+                    Button {
+                        text: root.ocr-active ? "识别中" : (root.can-export ? "OCR 已完成" : (root.has-ocr-history ? "继续 OCR" : "送选页识别"));
+                        enabled: !root.ocr-active && !root.busy && !root.can-export;
+                        primary: true;
+                        clicked => { root.run-ocr(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 13px;
+                    StatusText { text: root.progress-label; min-width: 150px; }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Rectangle {
+                            height: 5px;
+                            border-radius: 3px;
+                            background: #dce8df;
+                            Rectangle { x: 0px; height: 100%; width: parent.width * root.progress; border-radius: 3px; background: #236451; }
+                        }
+                    }
+                }
+            }
+        }
+        if root.has-project && !root.show-queue && root.review-label != "": Rectangle {
+            height:44px; background:#f8f2df;
+            HorizontalLayout {
+                padding-left:18px; padding-right:18px; padding-top:4px; padding-bottom:4px;
+                spacing:8px;
+                StatusText {text:root.review-label; color:#715429; overflow:elide;horizontal-stretch:1;}
+                Button {text:"上一疑页"; enabled:!root.busy;clicked=>{root.review-step(false);}}
+                Button {text:"下一疑页"; enabled:!root.busy;clicked=>{root.review-step(true);}}
+            }
+        }
+        if !root.has-project && !root.show-queue: Rectangle {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                alignment: center;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    preferred-width: 460px;
+                    Text { text: "校对一本扫描书"; font-size: 29px; font-weight: 650; color: #173c30; horizontal-alignment: center; }
+                    Text { text: "导入 PDF 后，逐页对照原稿和识别文字。"; color: #456056; horizontal-alignment: center; }
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 10px;
+                        Button { text: "导入 PDF"; primary: true; enabled: !root.busy && !root.has-import; clicked => { root.pick-pdf(); } }
+                        Button { text: "打开项目"; enabled: !root.busy; clicked => { root.pick-project(); } }
+                    }
+                }
+            }
+        }
+        if root.has-project && !root.show-queue: Rectangle {
+            vertical-stretch: 1;
+            original-panel := Rectangle {
+                x: 0px;
+                y: 0px;
+                width: (parent.width - 1px) * 0.53;
+                height: parent.height;
+                background: #e6ece6;
+                VerticalLayout {
+                    spacing: 0px;
+                    Rectangle {
+                        height: 49px;
+                        background: #f3f6f0;
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 14px;
+                            spacing: 7px;
+                            Text { text: "原页"; color: #1f3e33; font-weight: 650; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            Button { text: "上页"; enabled: root.can-previous; clicked => { root.step-page(-1); } }
+                            LineEdit {
+                                text <=> root.page-number;
+                                horizontal-alignment: center;
+                                width: 55px;
+                                accepted(value) => { root.goto-page(value); }
+                            }
+                            Button { text: "下页"; enabled: root.can-next; clicked => { root.step-page(1); } }
+                            Rectangle { width: 4px; }
+                            Button { text: "缩小"; enabled: root.zoom > 1; clicked => { root.zoom = max(1, root.zoom - 0.25); } }
+                            Button { text: "\{root.zoom-label}%"; clicked => { root.zoom = 1; } }
+                            Button { text: "放大"; enabled: root.zoom < 3; clicked => { root.zoom = min(3, root.zoom + 0.25); } }
+                        }
+                    }
+                    Rule {}
+                    preview := ScrollView {
+                        vertical-stretch: 1;
+                        mouse-drag-pan-enabled: true;
+                        property <string> displayed-page: root.page-label;
+                        changed displayed-page => { self.content-x = 0px; self.content-y = 0px; }
+                        content-width: max(self.visible-width, paper.width + 30px);
+                        content-height: max(self.visible-height, paper.height + 30px);
+                        paper := Image {
+                            x: max(15px, (preview.visible-width - self.width) / 2);
+                            y: max(15px, (preview.visible-height - self.height) / 2);
+                            width: max(1px, min(preview.visible-width - 30px, (preview.visible-height - 30px) * root.aspect)) * root.zoom;
+                            height: self.width / max(0.1, root.aspect);
+                            source: root.page-preview;
+                            image-fit: contain;
+                            visible: root.has-preview;
+                        }
+                        if !root.has-preview: StatusText {
+                            x: 18px;
+                            y: 18px;
+                            width: max(1px, preview.visible-width - 40px);
+                            wrap: word-wrap;
+                            text: root.preview-status;
+                        }
+                    }
+                }
+            }
+            Rectangle { x: original-panel.width; y: 0px; width: 1px; height: parent.height; background: #cbd7ce; }
+            Rectangle {
+                x: original-panel.width + 1px;
+                y: 0px;
+                width: parent.width - self.x;
+                height: parent.height;
+                background: #fafbf8;
+                VerticalLayout {
+                    spacing: 0px;
+                    Rectangle {
+                        height: 49px;
+                        background: #f3f6f0;
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 12px;
+                            Text { text: "校对稿"; color: #1f3e33; font-weight: 650; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            StatusText { text: root.edit-status; overflow: elide; }
+                            ComboBox {
+                                model: ["自动接段", "接上一段", "另起一段"];
+                                current-index <=> root.boundary;
+                                enabled: root.previous-tail != "" && root.page-editable && !root.busy;
+                                selected(value) => { root.set-boundary(self.current-index); }
+                            }
+                        }
+                    }
+                    if root.previous-tail != "": Rectangle {
+                        height: 34px;
+                        background: #edf2ec;
+                        StatusText {
+                            x: 16px; width: parent.width - 32px; height: parent.height;
+                            text: "上页末尾　" + root.previous-tail;
+                            overflow: elide;
+                        }
+                    }
+                    editor := TextEdit {
+                        property <string> displayed-page: root.page-label;
+                        changed displayed-page => { self.set-selection-offsets(0, 0); self.content-x = 0px; self.content-y = 0px; }
+                        vertical-stretch: 1;
+                        font-size: 16px;
+                        font-family: root.ui-font;
+                        wrap: word-wrap;
+                        text <=> root.document-text;
+                        read-only: !root.page-editable || root.busy;
+                        placeholder-text: root.page-pending ? "本页 OCR 结果尚未返回。" : "校对文字。诗行可用换行分隔。";
+                        edited(value) => { root.save-text(value); }
+                    }
+                }
+            }
+        }
+        Rule {}
+        Rectangle {
+            height: 37px;
+            background: #edf1eb;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 14px;
+                StatusText {
+                    horizontal-stretch: 1;
+                    text: root.status;
+                    overflow: elide;
+                    color: root.status-error ? #932e26 : #456056;
+                }
+                StatusText { text: root.has-project && !root.show-queue ? root.page-label : ""; }
+            }
+        }
+    }
+}

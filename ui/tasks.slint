@@ -1,0 +1,130 @@
+import { Button, ComboBox, ListView } from "std-widgets.slint";
+
+export struct QueueRow {
+    title: string,
+    detail: string,
+    stage: string,
+    done: int,
+    total: int,
+    failed: bool,
+    finished: bool,
+    active: bool,
+    format: string,
+}
+
+export component TaskPanel inherits Rectangle {
+    in property <[QueueRow]> rows;
+    in property <bool> locked;
+    in property <bool> busy;
+    in property <bool> running;
+    in property <bool> can-start;
+    in property <bool> has-project;
+    in property <string> destination;
+    in property <string> summary;
+    in-out property <int> direction;
+    in-out property <int> limit;
+    callback pick-books();
+    callback add-current();
+    callback toggle();
+    callback pick-destination();
+    callback action(int,string);
+
+    background: #f2f5f1;
+    vertical-stretch: 1;
+    VerticalLayout {
+        padding: 22px;
+        spacing: 12px;
+        HorizontalLayout {
+            height: 46px;
+            spacing: 10px;
+            Text {text:"任务中心"; font-weight:690; font-size:24px; color:#173c30; vertical-alignment:center;}
+            Text {text:root.summary; color:#547063; vertical-alignment:center; horizontal-stretch:1; overflow:elide;}
+            Button {text:"添加多本 PDF"; enabled:!root.locked; clicked => {root.pick-books();}}
+            Button {text:"加入当前项目"; enabled:!root.locked && root.has-project; clicked => {root.add-current();}}
+            Button {
+                text:root.running ? "暂停队列" : root.busy ? "正在暂停" : "开始队列";
+                primary:true;
+                enabled:root.running || (!root.locked && root.can-start);
+                clicked => {root.toggle();}
+            }
+        }
+        Rectangle {
+            height: 102px; border-radius: 9px;
+            border-color: #d7e2d9; border-width: 1px; background:#fafcf9;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text {text:"新任务排向"; color:#264d3e; vertical-alignment:center;}
+                    ComboBox {width:145px; model:["横排 EPUB","竖排 EPUB","横排和竖排"];current-index <=> root.direction;enabled:!root.locked;}
+                    Text {text:"并发上限"; color:#264d3e; vertical-alignment:center;}
+                    ComboBox {width:80px; model:["1","2","3","4","5","6","7","8"];current-index <=> root.limit;enabled:!root.locked;}
+                    Text {text:"自动附带分章 Markdown 和校对清单"; color:#547063; horizontal-stretch:1; vertical-alignment:center; horizontal-alignment:right; overflow:elide;}
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text {text:"输出目录"; color:#264d3e; vertical-alignment:center;}
+                    Text {text:root.destination; color:#547063; horizontal-stretch:1; vertical-alignment:center; overflow:elide;}
+                    Button {text:"更改目录";enabled:!root.locked; clicked=>{root.pick-destination();}}
+                    Button {text:"打开目录";clicked=>{root.action(-1,"base");}}
+                }
+            }
+        }
+        if root.rows.length==0: Rectangle {
+            vertical-stretch:1;
+            VerticalLayout {
+                alignment: center;
+                spacing: 12px;
+                Text {text:"添加书稿，批量完成识别和排版"; font-size:22px; font-weight:650; color:#264d3e;horizontal-alignment:center;}
+                Text {text:"可一次选取多个 PDF，或加入已校对的项目。";color:#547063;horizontal-alignment:center;}
+            }
+        }
+        if root.rows.length>0: ListView {
+            vertical-stretch: 1;
+            for entry[index] in root.rows: Rectangle {
+                height: 108px;
+                Rectangle {
+                    width:parent.width - 12px; height:parent.height - 8px;
+                    border-radius: 9px; background:#ffffff;
+                    border-width:1px; border-color:entry.active ? #478779 : #dce6df;
+                    HorizontalLayout {
+                        padding:14px;
+                        spacing:14px;
+                        VerticalLayout {
+                            spacing:6px;
+                            horizontal-stretch:1;
+                            HorizontalLayout {
+                                spacing:12px;
+                                Text { text:entry.title; font-size:17px; color:#173c30; font-weight:650; overflow:elide; horizontal-stretch:1; vertical-alignment:center; }
+                                Text {text:entry.format; font-size:13px; color:#547063; vertical-alignment:center;}
+                                Text {text:"\{entry.done} / \{entry.total} 页"; font-size:13px; color:#547063;vertical-alignment:center;}
+                            }
+                            Rectangle {
+                                height:4px; border-radius:2px; background:#e4eee7;
+                                Rectangle {height:parent.height; width:parent.width * entry.done / max(1,entry.total); background:entry.failed?#ba613a:#297862; border-radius:2px;}
+                            }
+                            Text {text:entry.detail; font-size:13px; color:entry.failed?#9e4029:#547063; overflow:elide; vertical-alignment:center;}
+                        }
+                        Text {text:entry.stage; color:entry.failed?#a34128:#19614c; font-weight:650; vertical-alignment:center;min-width:76px;horizontal-alignment:center;}
+                        HorizontalLayout {
+                            spacing:6px; alignment:center; padding-top:16px; padding-bottom:16px;
+                            Button {text:"校对"; enabled:!root.locked; clicked=>{root.action(index,"open");}}
+                            if entry.finished: Button {text:"成品"; clicked=>{root.action(index,"output");}}
+                            if entry.failed || entry.finished: Button {
+                                text:entry.failed?"重试":"重新排版";
+                                enabled:!root.locked;
+                                clicked=>{root.action(index,"retry");}
+                            }
+                            Button {text:"移出";enabled:!root.locked;clicked=>{root.action(index,"remove");}}
+                        }
+                    }
+                }
+            }
+        }
+        Text {
+            text:root.busy ? "暂停后会保存已派发的批次。运行中关闭应用，下次打开将继续队列。" : "开始后，未识别的选页会发送至 PaddleOCR。已完成的项目仅在本机排版。移出任务会保留项目与成品。";
+            font-size:13px; color:#547063; wrap:word-wrap;
+        }
+    }
+}

@@ -1,0 +1,28 @@
+[package]
+name = "telysta-scribe"
+version = "0.3.0"
+edition = "2024"
+publish = false
+
+[features]
+default = []
+legacy-slint = ["dep:slint", "dep:slint-build", "dep:rfd"]
+
+[dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "multipart", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+dirs = "6"
+keyring = { version = "3.6", features = ["apple-native", "windows-native"] }
+pdfium-render = { version = "=0.9.7", default-features = false, features = ["pdfium_8179", "thread_safe"] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+rfd = { version = "0.15", optional = true }
+roxmltree = "0.21"
+sha2 = "0.10"
+slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "raw-window-handle-06", "compat-1-2"], optional = true }
+time = { version = "0.3", features = ["formatting"] }
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
+
+[build-dependencies]
+slint-build = { version = "=1.19.1", optional = true }
