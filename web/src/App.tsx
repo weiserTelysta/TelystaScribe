@@ -11,7 +11,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { api } from "./lib/api";
-import { loadLocale, saveLocale, t, type Locale } from "./lib/i18n";
+import { LocaleContext, loadLocale, saveLocale, t, type Locale } from "./lib/i18n";
 import type {
   AiProofreadProgressEvent,
   OcrProgressEvent,
@@ -182,6 +182,7 @@ export default function App() {
   }, [project]);
 
   return (
+    <LocaleContext.Provider value={locale}>
     <div className="flex h-screen flex-col overflow-hidden bg-[#f4f6f2]">
       {/* Global Top Bar */}
       <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-[#d5dfd8] bg-[#fafbf8] px-4">
@@ -353,6 +354,7 @@ export default function App() {
             <div className={stage === "proofread" ? "h-full w-full" : "hidden"}>
               <ProofreadStage
                 project={project}
+                active={stage === "proofread"}
                 initialPage={jumpPage}
                 reloadNonce={dataReloadNonce}
                 spotlight={aiSpotlight}
@@ -449,5 +451,6 @@ export default function App() {
       {/* Floating Auto-Dismissing Toast Popups */}
       <ToastContainer toasts={toasts} onRemove={removeToast} />
     </div>
+    </LocaleContext.Provider>
   );
 }

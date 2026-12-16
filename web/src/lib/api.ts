@@ -73,6 +73,8 @@ export const api = {
       engineOverride: engineOverride ?? null,
     }),
   pauseProjectOcr: (root: string) => invoke<void>("pause_project_ocr", { root }),
+  abortProjectOcr: (root: string, resetUnfinished = true) =>
+    invoke<void>("abort_project_ocr", { root, resetUnfinished }),
   reOcrSinglePage: (root: string, page: number, engineOverride?: string) =>
     invoke<void>("re_ocr_single_page", {
       root,

@@ -67,6 +67,15 @@ pub fn page_count(source: &Path) -> Result<u32, String> {
 
 pub fn render_page(source: &Path, page: u32) -> Result<RenderedPage, String> {
     let doc = open(engine()?, source)?;
+    render_from_doc(&doc, page, 1400, 2000)
+}
+
+fn render_from_doc(
+    doc: &PdfDocument<'_>,
+    page: u32,
+    target_width: i32,
+    max_height: i32,
+) -> Result<RenderedPage, String> {
     let index = page
         .checked_sub(1)
         .and_then(|n| i32::try_from(n).ok())
@@ -78,8 +87,8 @@ pub fn render_page(source: &Path, page: u32) -> Result<RenderedPage, String> {
     let bitmap = original
         .render_with_config(
             &PdfRenderConfig::new()
-                .set_target_width(1800)
-                .set_maximum_height(2500)
+                .set_target_width(target_width)
+                .set_maximum_height(max_height)
                 .set_format(PdfBitmapFormat::BGRA),
         )
         .map_err(|error| format!("无法渲染原页。{error}"))?;
@@ -88,6 +97,36 @@ pub fn render_page(source: &Path, page: u32) -> Result<RenderedPage, String> {
         height: bitmap.height() as u32,
         rgba: bitmap.as_rgba_bytes(),
     })
+}
+
+/// Keeps the last-opened PDF document alive on a dedicated render thread so
+/// flipping pages across a large scanned book does not re-parse the PDF file from disk.
+pub struct CachedRenderer {
+    current_path: Option<std::path::PathBuf>,
+    current_doc: Option<PdfDocument<'static>>,
+}
+
+impl Default for CachedRenderer {
+    fn default() -> Self {
+        Self {
+            current_path: None,
+            current_doc: None,
+        }
+    }
+}
+
+impl CachedRenderer {
+    pub fn render(&mut self, source: &Path, page: u32) -> Result<RenderedPage, String> {
+        if self.current_path.as_deref() != Some(source) || self.current_doc.is_none() {
+            self.current_doc = None;
+            self.current_path = None;
+            let doc = open(engine()?, source)?;
+            self.current_doc = Some(doc);
+            self.current_path = Some(source.to_path_buf());
+        }
+        let doc = self.current_doc.as_ref().ok_or("PDF 未加载。")?;
+        render_from_doc(doc, page, 1400, 2000)
+    }
 }
 
 pub fn extract_pages(source: &Path, pages: &[u32], destination: &Path) -> Result<(), String> {

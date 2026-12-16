@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { useLocale } from "../lib/i18n";
 import { Select } from "./ui/Select";
 import type { Direction, ProjectDetail, QueueSnapshot } from "../lib/types";
 
@@ -32,6 +33,7 @@ export function QueueDrawer({
   onNotify,
   onRefreshQueue,
 }: Props) {
+  const { tr } = useLocale();
   const [newDirection, setNewDirection] = useState<Direction>("Horizontal");
 
   useEffect(() => {
@@ -112,10 +114,13 @@ export function QueueDrawer({
         <div className="flex items-center justify-between border-b border-[#d5dfd8] bg-[#fafbf8] px-5 py-3.5">
           <div>
             <h2 className="text-base font-semibold text-[#173c30]">
-              后台批量队列（不阻塞前台校对）
+              {tr("后台批量队列（不阻塞前台校对）", "Background Batch Queue (Non-Blocking)")}
             </h2>
             <p className="text-xs text-[#547063]">
-              单本失败自动隔离，关闭应用后下次启动自动续跑
+              {tr(
+                "单本失败自动隔离，关闭应用后下次启动自动续跑",
+                "Failures are isolated per book; queue auto-resumes on relaunch."
+              )}
             </p>
           </div>
           <button

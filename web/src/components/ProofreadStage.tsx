@@ -22,6 +22,8 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { useLocale } from "../lib/i18n";
+import { IconTipButton } from "./ui/IconTipButton";
 import { Select } from "./ui/Select";
 import type {
   Boundary,
@@ -43,6 +45,7 @@ interface SpotlightTarget {
 
 interface Props {
   project: ProjectDetail;
+  active?: boolean;
   initialPage?: number;
   reloadNonce?: number;
   spotlight?: SpotlightTarget | null;
@@ -66,6 +69,7 @@ const READER_THEMES: Record<
 
 export function ProofreadStage({
   project,
+  active = true,
   initialPage,
   reloadNonce = 0,
   spotlight = null,
@@ -75,6 +79,8 @@ export function ProofreadStage({
   onReviewStateChange,
   onNotify,
 }: Props) {
+  const { tr } = useLocale();
+  const [scanRetrySeq, setScanRetrySeq] = useState(0);
   const pages = project.pages;
   const [pageIdx, setPageIdx] = useState(() => {
     const target = initialPage ?? project.view.page;
@@ -193,17 +199,15 @@ export function ProofreadStage({
     [project.root]
   );
 
-  // Load page data + PDF preview
+  // Load page text data
   useEffect(() => {
-    let active = true;
+    let alive = true;
     setPageInput(String(currentPage));
-    setPreviewError(null);
-    setPreviewUrl(null);
 
     api
       .loadPageData(project.root, currentPage)
       .then((data) => {
-        if (!active) return;
+        if (!alive) return;
         setPayload(data);
         const text = data.text ?? "";
         setDraftText(text);
@@ -211,54 +215,78 @@ export function ProofreadStage({
         void refreshReaderPreview(currentPage, text);
       })
       .catch((e) => {
-        if (active) onNotify(String(e), true);
+        if (alive) onNotify(String(e), true);
       });
 
-    if (project.source_kind !== "standalone") {
-      const cacheKey = `${project.root}:${currentPage}`;
-      const cached = scanCacheRef.current.get(cacheKey);
-      if (cached) {
-        setPreviewUrl(cached);
-      } else {
-        api
-          .renderPdfPagePng(project.root, currentPage)
-          .then((url) => {
-            scanCacheRef.current.set(cacheKey, url);
-            if (scanCacheRef.current.size > 20) {
-              const firstKey = scanCacheRef.current.keys().next().value;
-              if (firstKey) scanCacheRef.current.delete(firstKey);
-            }
-            if (active) setPreviewUrl(url);
-          })
-          .catch((e) => {
-            const msg = String(e);
-            if (active && !msg.includes("SUPERSEDED")) {
-              setPreviewError(msg);
-            }
-          });
-      }
-      // Quietly prefetch next page into cache so flipping forward feels instant
+    return () => {
+      alive = false;
+    };
+  }, [project.root, currentPage, onNotify, refreshReaderPreview]);
+
+  // Load PDF scan preview ONLY when ProofreadStage is visible; prefetch next page strictly AFTER active page resolves
+  useEffect(() => {
+    if (!active || project.source_kind === "standalone") return;
+    let alive = true;
+    setPreviewError(null);
+
+    const cacheKey = `${project.root}:${currentPage}`;
+    const cached = scanCacheRef.current.get(cacheKey);
+    const prefetchNext = () => {
       const nextNum = pages[pageIdx + 1];
-      if (nextNum !== undefined) {
-        const nextKey = `${project.root}:${nextNum}`;
-        if (!scanCacheRef.current.has(nextKey)) {
-          window.setTimeout(() => {
-            if (!active || scanCacheRef.current.has(nextKey)) return;
-            api
-              .renderPdfPagePng(project.root, nextNum)
-              .then((url) => {
-                scanCacheRef.current.set(nextKey, url);
-              })
-              .catch(() => {});
-          }, 450);
-        }
-      }
+      if (nextNum === undefined) return;
+      const nextKey = `${project.root}:${nextNum}`;
+      if (!alive || scanCacheRef.current.has(nextKey)) return;
+      api
+        .renderPdfPagePng(project.root, nextNum)
+        .then((url) => {
+          scanCacheRef.current.set(nextKey, url);
+        })
+        .catch(() => {});
+    };
+
+    if (cached) {
+      setPreviewUrl(cached);
+      const t = window.setTimeout(prefetchNext, 180);
+      return () => {
+        alive = false;
+        window.clearTimeout(t);
+      };
     }
 
-    return () => {
-      active = false;
+    setPreviewUrl(null);
+    const renderActive = (allowRetry: boolean) => {
+      api
+        .renderPdfPagePng(project.root, currentPage)
+        .then((url) => {
+          scanCacheRef.current.set(cacheKey, url);
+          if (scanCacheRef.current.size > 20) {
+            const firstKey = scanCacheRef.current.keys().next().value;
+            if (firstKey) scanCacheRef.current.delete(firstKey);
+          }
+          if (!alive) return;
+          setPreviewUrl(url);
+          prefetchNext();
+        })
+        .catch((e) => {
+          if (!alive) return;
+          const msg = String(e);
+          if (msg.includes("SUPERSEDED")) {
+            if (allowRetry) {
+              window.setTimeout(() => {
+                if (alive) renderActive(false);
+              }, 120);
+            }
+            return;
+          }
+          setPreviewError(msg);
+        });
     };
-  }, [project.root, project.source_kind, currentPage, onNotify, refreshReaderPreview]);
+    renderActive(true);
+
+    return () => {
+      alive = false;
+    };
+  }, [active, project.root, project.source_kind, currentPage, pageIdx, pages, scanRetrySeq]);
 
   useEffect(() => {
     onActivePageChange?.(currentPage);
@@ -781,7 +809,7 @@ window.addEventListener("message", function(ev) {
             className="flex items-center gap-1"
           >
             <span className="text-[#547063]">
-              {project.source_kind === "standalone" ? "章" : "原第"}
+              {project.source_kind === "standalone" ? tr("章", "Ch.") : tr("原第", "P.")}
             </span>
             <input
               value={pageInput}
@@ -806,11 +834,20 @@ window.addEventListener("message", function(ev) {
             onChange={(v) => setFilterMode(v as typeof filterMode)}
             className="ml-1.5"
             options={[
-              { value: "all", label: `全部页 (${pages.length})` },
-              { value: "suspect", label: `仅疑页 (${reviewState.findings.length})` },
+              { value: "all", label: tr(`全部页 (${pages.length})`, `All (${pages.length})`) },
+              {
+                value: "suspect",
+                label: tr(
+                  `仅疑页 (${reviewState.findings.length})`,
+                  `Suspect (${reviewState.findings.length})`
+                ),
+              },
               {
                 value: "unreviewed",
-                label: `未校对 (${pages.length - reviewState.reviewed_pages.length})`,
+                label: tr(
+                  `未校对 (${pages.length - reviewState.reviewed_pages.length})`,
+                  `Unreviewed (${pages.length - reviewState.reviewed_pages.length})`
+                ),
               },
             ]}
           />
@@ -824,7 +861,7 @@ window.addEventListener("message", function(ev) {
             }`}
           >
             <CheckCircle2 className="h-3.5 w-3.5" />
-            {payload?.is_reviewed ? "已校对" : "标为已校"}
+            {payload?.is_reviewed ? tr("已校对", "Reviewed") : tr("标为已校", "Mark Reviewed")}
           </button>
         </div>
 
@@ -835,7 +872,12 @@ window.addEventListener("message", function(ev) {
             className="inline-flex items-center gap-1 rounded border border-[#c6d4cb] bg-white px-2.5 py-1 text-[#173c30] hover:bg-[#edf3ee]"
           >
             <AlertTriangle className="h-3.5 w-3.5 text-[#a16c1b]" />
-            {scanning ? "扫描中…" : `检查疑页 (${reviewState.findings.length})`}
+            {scanning
+              ? tr("扫描中…", "Checking…")
+              : tr(
+                  `检查疑页 (${reviewState.findings.length})`,
+                  `Check Issues (${reviewState.findings.length})`
+                )}
           </button>
           {reviewState.findings.length > 0 && (
             <>
@@ -843,13 +885,13 @@ window.addEventListener("message", function(ev) {
                 onClick={() => stepSuspect(false)}
                 className="rounded border border-[#e3d2ab] bg-[#fbf5e6] px-2 py-1 text-[#78531b] hover:bg-[#f4e9cc]"
               >
-                上一疑页
+                {tr("上一疑页", "Prev Issue")}
               </button>
               <button
                 onClick={() => stepSuspect(true)}
                 className="rounded border border-[#e3d2ab] bg-[#fbf5e6] px-2 py-1 text-[#78531b] hover:bg-[#f4e9cc]"
               >
-                下一疑页
+                {tr("下一疑页", "Next Issue")}
               </button>
             </>
           )}
@@ -862,7 +904,7 @@ window.addEventListener("message", function(ev) {
             }`}
           >
             <Search className="h-3.5 w-3.5" />
-            全书查找替换
+            {tr("全书查找替换", "Find & Replace")}
           </button>
           {pageSuggestionCount > 0 && onOpenAiDrawer && (
             <button
@@ -870,7 +912,10 @@ window.addEventListener("message", function(ev) {
               className="inline-flex items-center gap-1 rounded border border-[#246f5a] bg-[#e3f2eb] px-2.5 py-1 font-medium text-[#1c5e4b] hover:bg-[#d6ebdf]"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              本页待审 AI 建议 ({pageSuggestionCount})
+              {tr(
+                `本页待审 AI 建议 (${pageSuggestionCount})`,
+                `AI Suggestions (${pageSuggestionCount})`
+              )}
             </button>
           )}
         </div>
@@ -979,33 +1024,33 @@ window.addEventListener("message", function(ev) {
                     >
                       <PanelLeftClose className="h-3.5 w-3.5" />
                     </button>
-                    <span className="font-medium text-[#1f3e33]">扫描原页</span>
+                    <span className="font-medium text-[#1f3e33]">
+                      {tr("扫描原页", "Scan")}
+                    </span>
                   </div>
                   <div className="flex items-center gap-1">
-                    <button
+                    <IconTipButton
+                      tip={tr("单页重识（按当前 OCR 引擎重新识别本页）", "Re-OCR this page")}
                       onClick={() =>
                         api
                           .reOcrSinglePage(project.root, currentPage)
                           .catch((e) => onNotify(String(e), true))
                       }
-                      className="mr-1 inline-flex items-center gap-1 rounded border border-[#c6d4cb] bg-white px-2 py-0.5 text-[#456056] hover:bg-[#edf3ee]"
-                      title="按当前设置的 OCR 引擎重新识别本页（保留现有校对稿）"
+                      className="border border-[#c6d4cb] bg-white"
                     >
-                      <RefreshCw className="h-3 w-3" />
-                      单页重识
-                    </button>
-                    <button
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    </IconTipButton>
+                    <IconTipButton
+                      tip={tr("全屏放大查看原图", "Open fullscreen zoom lightbox")}
                       disabled={!previewUrl}
                       onClick={() => {
                         setLightboxZoom(1.25);
                         setLightboxOpen(true);
                       }}
-                      className="inline-flex items-center gap-1 rounded border border-[#c6d4cb] bg-white px-2 py-0.5 text-[#1f5d4b] hover:bg-[#edf3ee] disabled:opacity-40"
-                      title="全屏放大查看扫描原图（也可以直接点击图片）"
+                      className="border border-[#c6d4cb] bg-white"
                     >
-                      <Maximize2 className="h-3 w-3" />
-                      放大
-                    </button>
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    </IconTipButton>
                     <button
                       onClick={() =>
                         setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))
@@ -1089,8 +1134,22 @@ window.addEventListener("message", function(ev) {
                       title="点击查看大图并自由缩放"
                     />
                   ) : (
-                    <div className="flex h-full items-center justify-center text-sm text-[#547063]">
-                      {previewError ? `原页无法预览：${previewError}` : "正在渲染原页…"}
+                    <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-[#547063]">
+                      <span>
+                        {previewError
+                          ? tr(`原页无法预览：${previewError}`, `Preview error: ${previewError}`)
+                          : tr("正在渲染原页…", "Rendering scanned page…")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          scanCacheRef.current.delete(`${project.root}:${currentPage}`);
+                          setScanRetrySeq((n) => n + 1);
+                        }}
+                        className="rounded border border-[#c6d4cb] bg-white px-2.5 py-1 text-xs text-[#1f5d4b] hover:bg-[#edf3ee]"
+                      >
+                        {tr("重新加载原页", "Retry Render")}
+                      </button>
                     </div>
                   )}
                 </div>
@@ -1108,81 +1167,75 @@ window.addEventListener("message", function(ev) {
         <div className="flex flex-1 flex-col overflow-hidden bg-[#fafbf8]">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#d5dfd8] bg-[#f2f6f1] px-3 py-1.5 text-xs">
             <div className="flex items-center gap-2">
-              {/* View Mode Switcher: Source / Reader Preview / Split */}
+              {/* Compact Icon-Only View Mode Switcher with Hover Tooltips */}
               <div className="inline-flex rounded border border-[#c6d4cb] bg-white p-0.5">
-                <button
+                <IconTipButton
+                  active={rightMode === "edit"}
+                  tip={tr("源码校对（仅文本编辑器）", "Source Editor Only")}
                   onClick={() => setRightMode("edit")}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 ${
-                    rightMode === "edit"
-                      ? "bg-[#1f5d4b] text-white"
-                      : "text-[#456056] hover:text-[#173c30]"
-                  }`}
                 >
-                  <FileCode2 className="h-3 w-3" />
-                  源码校对
-                </button>
-                <button
+                  <FileCode2 className="h-3.5 w-3.5" />
+                </IconTipButton>
+                <IconTipButton
+                  active={rightMode === "both"}
+                  tip={tr("编辑 + 实时阅读预览（分栏）", "Split: Editor + Reader Preview")}
                   onClick={() => setRightMode("both")}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 ${
-                    rightMode === "both"
-                      ? "bg-[#1f5d4b] text-white"
-                      : "text-[#456056] hover:text-[#173c30]"
-                  }`}
                 >
-                  <Columns2 className="h-3 w-3" />
-                  编辑+阅读预览
-                </button>
-                <button
+                  <Columns2 className="h-3.5 w-3.5" />
+                </IconTipButton>
+                <IconTipButton
+                  active={rightMode === "reader"}
+                  tip={tr("仅电子书阅读器实时预览", "Reader Preview Only")}
                   onClick={() => setRightMode("reader")}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 ${
-                    rightMode === "reader"
-                      ? "bg-[#1f5d4b] text-white"
-                      : "text-[#456056] hover:text-[#173c30]"
-                  }`}
                 >
-                  <BookOpen className="h-3 w-3" />
-                  阅读器预览
-                </button>
+                  <BookOpen className="h-3.5 w-3.5" />
+                </IconTipButton>
               </div>
 
               <span className="text-[#547063]">
                 {saving
-                  ? "保存中…"
+                  ? tr("保存中…", "Saving…")
                   : dirty
-                    ? "未保存 •"
+                    ? tr("未保存 •", "Unsaved •")
                     : payload?.is_edited
-                      ? "校对稿已保存"
-                      : "原始 OCR"}
+                      ? tr("校对稿已保存", "Saved")
+                      : tr("原始 OCR", "Raw OCR")}
               </span>
               {payload?.original_ocr && rightMode !== "reader" && (
                 <>
-                  <button
+                  <IconTipButton
+                    active={showOriginalDiff}
+                    tip={
+                      showOriginalDiff
+                        ? tr("关闭原始 OCR 对照", "Hide raw OCR diff")
+                        : tr("对照原始 OCR 稿", "Compare with raw OCR")
+                    }
                     onClick={() => setShowOriginalDiff((s) => !s)}
-                    className="inline-flex items-center gap-1 rounded border border-[#c6d4cb] bg-white px-2 py-0.5 text-[#456056] hover:bg-[#edf3ee]"
+                    className="border border-[#c6d4cb] bg-white"
                   >
-                    <GitCompare className="h-3 w-3" />
-                    {showOriginalDiff ? "关闭对照" : "对照 OCR"}
-                  </button>
+                    <GitCompare className="h-3.5 w-3.5" />
+                  </IconTipButton>
                   {payload.is_edited && (
-                    <button
+                    <IconTipButton
+                      tip={tr("还原为原始 OCR 稿", "Revert page to raw OCR")}
                       onClick={revertToOcr}
-                      className="inline-flex items-center gap-1 rounded border border-[#e3c7be] bg-white px-2 py-0.5 text-[#9e3f27] hover:bg-[#fdf2ef]"
+                      className="border border-[#e3c7be] bg-white text-[#9e3f27] hover:bg-[#fdf2ef]"
                     >
-                      <RotateCcw className="h-3 w-3" />
-                      还原
-                    </button>
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </IconTipButton>
                   )}
                 </>
               )}
               {rightMode !== "reader" && payload?.text !== null && (
                 <div className="relative">
-                  <button
+                  <IconTipButton
+                    active={showHygiene}
+                    tip={tr("本页排版清洗（伪公式 / 标点 / 断行）", "Page hygiene tools (pseudo-LaTeX, punctuation, line unwrap)")}
                     onClick={() => setShowHygiene((s) => !s)}
-                    className="inline-flex items-center gap-1 rounded border border-[#c6d4cb] bg-white px-2 py-0.5 text-[#173c30] hover:bg-[#edf3ee]"
+                    className="border border-[#c6d4cb] bg-white"
                   >
-                    <Wand2 className="h-3 w-3 text-[#1f5d4b]" />
-                    本页清洗
-                  </button>
+                    <Wand2 className="h-3.5 w-3.5" />
+                  </IconTipButton>
                   {showHygiene && (
                     <div className="absolute left-0 top-7 z-30 w-48 rounded-md border border-[#c6d4cb] bg-white py-1 shadow-lg">
                       <button

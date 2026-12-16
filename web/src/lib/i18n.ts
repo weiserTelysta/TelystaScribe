@@ -1,3 +1,5 @@
+import { createContext, useContext } from "react";
+
 export type Locale = "zh" | "en";
 
 const MESSAGES: Record<Locale, Record<string, string>> = {
@@ -13,7 +15,7 @@ const MESSAGES: Record<Locale, Record<string, string>> = {
     aiAssistant: "AI 助手",
     settingsAi: "设置",
     ready: "就绪。",
-    footerTagline: "TelystaScribe v0.3.0 · 历史文献校对与独立 EPUB 3 排版工作台",
+    footerTagline: "TelystaScribe v0.3.2 · 历史文献校对与独立 EPUB 3 排版工作台",
   },
   en: {
     library: "Library",
@@ -27,7 +29,7 @@ const MESSAGES: Record<Locale, Record<string, string>> = {
     aiAssistant: "AI Assistant",
     settingsAi: "Settings",
     ready: "Ready.",
-    footerTagline: "TelystaScribe v0.3.0 · Historical OCR Proofreading & Standalone EPUB 3 Studio",
+    footerTagline: "TelystaScribe v0.3.2 · Historical OCR Proofreading & Standalone EPUB 3 Studio",
   },
 };
 
@@ -50,4 +52,12 @@ export function saveLocale(locale: Locale) {
 
 export function t(locale: Locale, key: string): string {
   return MESSAGES[locale]?.[key] ?? MESSAGES.zh[key] ?? key;
+}
+
+export const LocaleContext = createContext<Locale>("zh");
+
+export function useLocale() {
+  const locale = useContext(LocaleContext);
+  const tr = (zh: string, en: string) => (locale === "en" ? en : zh);
+  return { locale, tr };
 }

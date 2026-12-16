@@ -7,7 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 pub const DEFAULT_LIMIT: usize = 4;
-pub const MAX_LIMIT: usize = 8;
+pub const MAX_LIMIT: usize = 64;
 const RETRIES: u8 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

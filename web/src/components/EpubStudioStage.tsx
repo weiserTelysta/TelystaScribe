@@ -30,6 +30,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { useLocale } from "../lib/i18n";
 import { BOOK_PROFILE_PRESETS } from "../lib/profiles";
 import { Select } from "./ui/Select";
 import type {
@@ -79,6 +80,7 @@ export function EpubStudioStage({
   onNotify,
   onProjectUpdated,
 }: Props) {
+  const { tr } = useLocale();
   const [studio, setStudio] = useState<BookStudioState | null>(null);
   const [preview, setPreview] = useState<CompiledPreview | null>(null);
   const [chapterIdx, setChapterIdx] = useState(0);
@@ -629,9 +631,11 @@ window.addEventListener("message", function(ev) {
       {/* Top Studio Header Toolbar (wraps cleanly, zero clipping) */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#d5dfd8] bg-[#fafbf8] px-3 py-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-[#173c30]">EPUB 3 专业排版编辑器</span>
+          <span className="font-semibold text-[#173c30]">
+            {tr("EPUB 3 专业排版编辑器", "EPUB 3 Studio")}
+          </span>
           <span className="rounded bg-[#e6f1ec] px-2 py-0.5 text-[#1f5d4b]">
-            {preview?.toc.length ?? 0} 章
+            {tr(`${preview?.toc.length ?? 0} 章`, `${preview?.toc.length ?? 0} ch`)}
           </span>
           <button
             disabled={preflightBusy}
@@ -639,20 +643,22 @@ window.addEventListener("message", function(ev) {
             className="inline-flex items-center gap-1 rounded border border-[#c6d4cb] bg-white px-2 py-1 text-[#173c30] hover:bg-[#edf3ee]"
           >
             <ShieldCheck className="h-3.5 w-3.5 text-[#1f5d4b]" />
-            {preflightBusy ? "体检中…" : "出版体检"}
+            {preflightBusy ? tr("体检中…", "Checking…") : tr("出版体检", "Preflight")}
           </button>
           {undoStack.length > 0 && (
             <button
               onClick={undoStructure}
               className="inline-flex items-center gap-1 rounded border border-[#c6d4cb] bg-white px-2 py-1 text-[#456056] hover:bg-[#edf3ee]"
-              title="撤销上一步排版结构修改"
+              title={tr("撤销上一步排版结构修改", "Undo last structure edit")}
             >
               <Undo2 className="h-3.5 w-3.5" />
-              撤销 ({undoStack.length})
+              {tr(`撤销 (${undoStack.length})`, `Undo (${undoStack.length})`)}
             </button>
           )}
           <span className="text-[#547063]">
-            {savingBlock ? "正在保存并刷新预览…" : "所见即所得 · 修改自动落盘"}
+            {savingBlock
+              ? tr("正在保存并刷新预览…", "Saving & refreshing…")
+              : tr("所见即所得 · 修改自动落盘", "WYSIWYG · Auto-saved")}
           </span>
         </div>
 
@@ -664,7 +670,7 @@ window.addEventListener("message", function(ev) {
                 !previewVertical ? "bg-[#1f5d4b] text-white" : "text-[#456056]"
               }`}
             >
-              横排
+              {tr("横排", "LTR")}
             </button>
             <button
               onClick={() => setPreviewVertical(true)}
@@ -672,7 +678,7 @@ window.addEventListener("message", function(ev) {
                 previewVertical ? "bg-[#1f5d4b] text-white" : "text-[#456056]"
               }`}
             >
-              竖排
+              {tr("竖排", "RTL")}
             </button>
           </div>
 
@@ -689,7 +695,7 @@ window.addEventListener("message", function(ev) {
             className="inline-flex items-center gap-1 rounded border border-[#c6d4cb] bg-white px-2 py-1 text-[#173c30] hover:bg-[#edf3ee]"
           >
             <Download className="h-3.5 w-3.5" />
-            另存 EPUB
+            {tr("另存 EPUB", "Save EPUB")}
           </button>
           <button
             disabled={busy}
@@ -697,7 +703,7 @@ window.addEventListener("message", function(ev) {
             className="inline-flex items-center gap-1 rounded bg-[#1f5d4b] px-2.5 py-1 font-medium text-white hover:bg-[#184b3c] disabled:opacity-40"
           >
             <BookOpen className="h-3.5 w-3.5" />
-            {busy ? "校验发布中…" : "校验发布"}
+            {busy ? tr("校验发布中…", "Publishing…") : tr("校验发布", "Publish")}
           </button>
 
           {lastEpubPath && (
@@ -744,10 +750,10 @@ window.addEventListener("message", function(ev) {
         <aside className="flex w-60 shrink-0 flex-col border-r border-[#d5dfd8] bg-[#fafbf8]">
           <div className="grid grid-cols-4 border-b border-[#d5dfd8] bg-[#f2f6f1] text-[11px]">
             {[
-              { id: "toc", label: "目录", icon: ListTree },
-              { id: "meta", label: "书目", icon: Sliders },
+              { id: "toc", label: tr("目录", "TOC"), icon: ListTree },
+              { id: "meta", label: tr("书目", "Meta"), icon: Sliders },
               { id: "css", label: "CSS", icon: Code2 },
-              { id: "preflight", label: "体检", icon: ShieldCheck },
+              { id: "preflight", label: tr("体检", "Check"), icon: ShieldCheck },
             ].map((tab) => {
               const Icon = tab.icon;
               const active = leftTab === tab.id;

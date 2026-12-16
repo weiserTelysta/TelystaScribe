@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { useLocale } from "../lib/i18n";
 import { Select } from "./ui/Select";
 import type {
   AiConfigSnapshot,
@@ -50,6 +51,7 @@ export function AiAssistantDrawer({
   onNotify,
   onOpenSettings,
 }: Props) {
+  const { tr } = useLocale();
   const [tab, setTab] = useState<"proofread" | "structure">("proofread");
   const [scope, setScope] = useState<"current" | "all" | "suspect" | "range">("current");
   const [pageRange, setPageRange] = useState("");
@@ -390,16 +392,18 @@ export function AiAssistantDrawer({
       <div className="flex items-center justify-between border-b border-[#d5dfd8] bg-[#f2f7f4] px-4 py-2.5">
         <div className="flex items-center gap-2">
           <Sparkles className="h-4 w-4 text-[#1f5d4b]" />
-          <span className="text-sm font-semibold text-[#173c30]">AI 助手</span>
+          <span className="text-sm font-semibold text-[#173c30]">
+            {tr("AI 助手", "AI Assistant")}
+          </span>
         </div>
         <div className="flex items-center gap-1">
           <button
             onClick={onOpenSettings}
             className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-[#456056] hover:bg-[#e4eee8]"
-            title="配置 AI 服务商与 API Key"
+            title={tr("配置 AI 服务商与 API Key", "Configure AI providers & keys")}
           >
             <Settings className="h-3.5 w-3.5" />
-            模型设置
+            {tr("模型设置", "Models")}
           </button>
           <button
             onClick={onClose}
@@ -442,7 +446,7 @@ export function AiAssistantDrawer({
           }`}
         >
           <Sparkles className="h-3.5 w-3.5" />
-          校勘与排版修复
+          {tr("校勘与排版修复", "Proofread & Repair")}
           {totalBookSuggestions > 0 && (
             <span className="rounded-full bg-[#e3f2eb] px-1.5 py-0.2 text-[10px] text-[#1c5e4b]">
               {totalBookSuggestions}
@@ -458,7 +462,7 @@ export function AiAssistantDrawer({
           }`}
         >
           <LayoutList className="h-3.5 w-3.5" />
-          EPUB 结构分析
+          {tr("EPUB 结构分析", "EPUB Structure")}
           {structSuggestions.length > 0 && (
             <span className="rounded-full bg-[#e3f2eb] px-1.5 py-0.2 text-[10px] text-[#1c5e4b]">
               {structSuggestions.length}

@@ -11,6 +11,7 @@ import {
   Upload,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { useLocale } from "../lib/i18n";
 import { BOOK_PROFILE_PRESETS, PROFILE_SHORT_LABELS } from "../lib/profiles";
 import { Select } from "./ui/Select";
 import type { BookProfile, Direction, ProjectDetail, ProjectSummary } from "../lib/types";
@@ -32,6 +33,7 @@ export function LibraryView({
   onOpenQueue,
   onNotify,
 }: Props) {
+  const { tr } = useLocale();
   const [pdfDraft, setPdfDraft] = useState<{
     path: string;
     pageCount: number;
@@ -203,9 +205,14 @@ export function LibraryView({
       <div className="border-b border-[#d7ded8] bg-[#fafbf8] px-6 py-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-xl font-semibold text-[#173c30]">书库与项目</h1>
+            <h1 className="text-xl font-semibold text-[#173c30]">
+              {tr("书库与项目", "Library & Projects")}
+            </h1>
             <p className="text-xs text-[#547063]">
-              统一管理扫描 OCR 书稿与独立专业 EPUB 排版项目
+              {tr(
+                "统一管理扫描 OCR 书稿与独立专业 EPUB 排版项目",
+                "Manage scanned OCR books and standalone EPUB 3 studio projects"
+              )}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -215,7 +222,7 @@ export function LibraryView({
               className="inline-flex items-center gap-1.5 rounded-md bg-[#1f5d4b] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#184b3c] disabled:opacity-50"
             >
               <Upload className="h-4 w-4" />
-              导入扫描 PDF
+              {tr("导入扫描 PDF", "Import PDF")}
             </button>
             <button
               disabled={busy}
@@ -223,7 +230,7 @@ export function LibraryView({
               className="inline-flex items-center gap-1.5 rounded-md border border-[#c6d4cb] bg-white px-3 py-1.5 text-sm text-[#173c30] hover:bg-[#edf3ee]"
             >
               <FileText className="h-4 w-4" />
-              导入 Markdown 排版
+              {tr("导入 Markdown 排版", "Import Markdown")}
             </button>
             <button
               disabled={busy}
@@ -231,7 +238,7 @@ export function LibraryView({
               className="inline-flex items-center gap-1.5 rounded-md border border-[#c6d4cb] bg-white px-3 py-1.5 text-sm text-[#173c30] hover:bg-[#edf3ee]"
             >
               <BookOpen className="h-4 w-4" />
-              导入已有 EPUB
+              {tr("导入已有 EPUB", "Import EPUB")}
             </button>
             <button
               disabled={busy}
@@ -241,7 +248,7 @@ export function LibraryView({
               className="inline-flex items-center gap-1.5 rounded-md border border-[#c6d4cb] bg-white px-3 py-1.5 text-sm text-[#173c30] hover:bg-[#edf3ee]"
             >
               <Plus className="h-4 w-4" />
-              新建空白 EPUB
+              {tr("新建空白 EPUB", "New Blank EPUB")}
             </button>
             <button
               disabled={busy}
@@ -249,7 +256,7 @@ export function LibraryView({
               className="inline-flex items-center gap-1.5 rounded-md border border-[#c6d4cb] bg-white px-3 py-1.5 text-sm text-[#173c30] hover:bg-[#edf3ee]"
             >
               <Layers className="h-4 w-4" />
-              批量入队多本 PDF
+              {tr("批量入队多本 PDF", "Batch Queue PDFs")}
             </button>
             <button
               disabled={busy}
@@ -257,7 +264,7 @@ export function LibraryView({
               className="inline-flex items-center gap-1.5 rounded-md border border-[#c6d4cb] bg-white px-3 py-1.5 text-sm text-[#456056] hover:bg-[#edf3ee]"
             >
               <FolderOpen className="h-4 w-4" />
-              打开外部目录
+              {tr("打开外部目录", "Open Folder")}
             </button>
             <button
               onClick={onRefresh}
@@ -441,7 +448,9 @@ export function LibraryView({
                             : "bg-[#e6f1ec] text-[#1f5d4b]"
                         }`}
                       >
-                        {item.source_kind === "standalone" ? "独立 EPUB" : "扫描 OCR"}
+                        {item.source_kind === "standalone"
+                          ? tr("独立 EPUB", "EPUB")
+                          : tr("扫描 OCR", "OCR")}
                       </span>
                       <button
                         type="button"
@@ -489,15 +498,18 @@ export function LibraryView({
                     <div className="flex justify-between text-xs text-[#547063]">
                       <span>
                         {item.source_kind === "standalone"
-                          ? `${item.total_pages} 章`
-                          : `识别 ${item.completed_pages} / ${item.total_pages} 页`}
+                          ? tr(`${item.total_pages} 章`, `${item.total_pages} chapters`)
+                          : tr(
+                              `识别 ${item.completed_pages} / ${item.total_pages} 页`,
+                              `OCR ${item.completed_pages} / ${item.total_pages}`
+                            )}
                       </span>
                       <span>
                         {item.source_kind === "standalone"
                           ? item.vertical
-                            ? "竖排"
-                            : "横排"
-                          : `已校 ${item.reviewed_pages} 页`}
+                            ? tr("竖排", "Vertical")
+                            : tr("横排", "Horizontal")
+                          : tr(`已校 ${item.reviewed_pages} 页`, `Reviewed ${item.reviewed_pages}`)}
                       </span>
                     </div>
                     {item.source_kind !== "standalone" && (

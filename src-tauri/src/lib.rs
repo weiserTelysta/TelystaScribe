@@ -44,21 +44,25 @@ impl PdfRenderWorker {
             Condvar::new(),
         ));
         let worker_slot = slot.clone();
-        std::thread::spawn(move || loop {
-            let task = {
-                let (lock, cv) = &*worker_slot;
-                let mut guard = lock.lock().unwrap();
-                while guard.pending.is_none() {
-                    guard = cv.wait(guard).unwrap();
-                }
-                guard.pending.take().unwrap()
-            };
-            let (source, page, _seq, tx) = task;
-            let result = pdf::render_page(&source, page).map(|rendered| {
-                let png = ai::encode_rgba_png(rendered.width, rendered.height, &rendered.rgba, 2000);
-                format!("data:image/png;base64,{}", ai::base64_encode(&png))
-            });
-            let _ = tx.send(result);
+        std::thread::spawn(move || {
+            let mut renderer = pdf::CachedRenderer::default();
+            loop {
+                let task = {
+                    let (lock, cv) = &*worker_slot;
+                    let mut guard = lock.lock().unwrap();
+                    while guard.pending.is_none() {
+                        guard = cv.wait(guard).unwrap();
+                    }
+                    guard.pending.take().unwrap()
+                };
+                let (source, page, _seq, tx) = task;
+                let result = renderer.render(&source, page).map(|rendered| {
+                    let png =
+                        ai::encode_rgba_png(rendered.width, rendered.height, &rendered.rgba, 1400);
+                    format!("data:image/png;base64,{}", ai::base64_encode(&png))
+                });
+                let _ = tx.send(result);
+            }
         });
         Self { slot }
     }
@@ -95,11 +99,16 @@ where
         .map_err(|e| format!("后台任务执行失败：{e}"))?
 }
 
+struct OcrRunControl {
+    pause: Arc<AtomicBool>,
+    abort: Arc<AtomicBool>,
+}
+
 struct AppState {
     data_dir: PathBuf,
     queue: Mutex<Option<Queue>>,
     queue_worker: Mutex<Option<ActiveWorker>>,
-    project_ocr_pauses: Mutex<HashMap<PathBuf, Arc<AtomicBool>>>,
+    project_ocr_pauses: Mutex<HashMap<PathBuf, OcrRunControl>>,
     ai_proofread_pauses: Mutex<HashMap<PathBuf, Arc<AtomicBool>>>,
     pdf_worker: Arc<PdfRenderWorker>,
 }
@@ -512,12 +521,19 @@ fn start_project_ocr(
     let book = Project::open(Path::new(&root))?;
     let canonical = book.root.clone();
     let pause = Arc::new(AtomicBool::new(false));
+    let abort = Arc::new(AtomicBool::new(false));
     {
         let mut map = state.project_ocr_pauses.lock().unwrap();
         if map.contains_key(&canonical) {
             return Err("该项目已在识别中。".into());
         }
-        map.insert(canonical.clone(), pause.clone());
+        map.insert(
+            canonical.clone(),
+            OcrRunControl {
+                pause: pause.clone(),
+                abort: abort.clone(),
+            },
+        );
     }
     let ai_cfg = ai::load_config(&state.data_dir);
     let engine = match engine_override.as_deref() {
@@ -536,6 +552,9 @@ fn start_project_ocr(
         std::thread::spawn(move || {
             let total = book.pages.len() as u32;
             let result = book.run_vision_ocr(&provider, &model, &pause, |progress: Progress| {
+                if abort.load(Ordering::Acquire) {
+                    return;
+                }
                 let _ = app_clone.emit(
                     "ocr-progress",
                     OcrProgressEvent {
@@ -548,6 +567,9 @@ fn start_project_ocr(
                     },
                 );
             });
+            if abort.load(Ordering::Acquire) {
+                return;
+            }
             if let Some(st) = app_clone.try_state::<AppState>() {
                 st.project_ocr_pauses.lock().unwrap().remove(&canonical);
             }
@@ -582,6 +604,9 @@ fn start_project_ocr(
         std::thread::spawn(move || {
             let total = book.pages.len() as u32;
             let result = book.run_custom_http_ocr(&ocr_cfg, &pause, |progress: Progress| {
+                if abort.load(Ordering::Acquire) {
+                    return;
+                }
                 let _ = app_clone.emit(
                     "ocr-progress",
                     OcrProgressEvent {
@@ -594,6 +619,9 @@ fn start_project_ocr(
                     },
                 );
             });
+            if abort.load(Ordering::Acquire) {
+                return;
+            }
             if let Some(st) = app_clone.try_state::<AppState>() {
                 st.project_ocr_pauses.lock().unwrap().remove(&canonical);
             }
@@ -630,7 +658,7 @@ fn start_project_ocr(
         state.project_ocr_pauses.lock().unwrap().remove(&canonical);
         return Err("请先在「设置 → OCR 接口」中保存 OCR Access Token，或切换到 AI 视觉 OCR / 自定义 HTTP OCR。".into());
     }
-    let limit = limit.unwrap_or(scheduler::DEFAULT_LIMIT);
+    let limit = limit.unwrap_or(scheduler::DEFAULT_LIMIT).clamp(1, scheduler::MAX_LIMIT);
     let root_str = canonical.to_string_lossy().into_owned();
     let app_clone = app.clone();
     std::thread::spawn(move || {
@@ -641,6 +669,9 @@ fn start_project_ocr(
             limit,
             &pause,
             |progress: Progress| {
+                if abort.load(Ordering::Acquire) {
+                    return;
+                }
                 let _ = app_clone.emit(
                     "ocr-progress",
                     OcrProgressEvent {
@@ -654,6 +685,9 @@ fn start_project_ocr(
                 );
             },
         );
+        if abort.load(Ordering::Acquire) {
+            return;
+        }
         if let Some(st) = app_clone.try_state::<AppState>() {
             st.project_ocr_pauses.lock().unwrap().remove(&canonical);
         }
@@ -711,8 +745,8 @@ fn pause_project_ocr(root: String, app: AppHandle, state: State<'_, AppState>) -
     let canonical = Path::new(&root)
         .canonicalize()
         .unwrap_or_else(|_| PathBuf::from(&root));
-    if let Some(flag) = state.project_ocr_pauses.lock().unwrap().get(&canonical) {
-        flag.store(true, Ordering::Release);
+    if let Some(ctrl) = state.project_ocr_pauses.lock().unwrap().get(&canonical) {
+        ctrl.pause.store(true, Ordering::Release);
         if let Ok(book) = Project::open(&canonical) {
             let _ = app.emit(
                 "ocr-progress",
@@ -720,12 +754,72 @@ fn pause_project_ocr(root: String, app: AppHandle, state: State<'_, AppState>) -
                     root: canonical.to_string_lossy().into_owned(),
                     done: book.completed_pages(),
                     total: book.pages.len() as u32,
-                    message: "正在停止识别，等待当前传输收尾（云端回执已保留）…".into(),
+                    message: "正在暂停识别（云端回执已保留，下次可续接）…".into(),
                     finished: false,
                     error: None,
                 },
             );
         }
+    }
+    Ok(())
+}
+
+/// Hard-aborts an active OCR run immediately (releases UI/state lock at once, suppresses
+/// further events from any in-flight HTTP socket, and clears unfinished chunk receipts
+/// while preserving all already-saved pages).
+#[tauri::command]
+fn abort_project_ocr(
+    root: String,
+    reset_unfinished: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let canonical = Path::new(&root)
+        .canonicalize()
+        .unwrap_or_else(|_| PathBuf::from(&root));
+    if let Some(ctrl) = state.project_ocr_pauses.lock().unwrap().remove(&canonical) {
+        ctrl.abort.store(true, Ordering::Release);
+        ctrl.pause.store(true, Ordering::Release);
+    }
+    let book = Project::open(&canonical)?;
+    let done = book.completed_pages();
+    let total = book.pages.len() as u32;
+    let root_str = canonical.to_string_lossy().into_owned();
+    let _ = app.emit(
+        "ocr-progress",
+        OcrProgressEvent {
+            root: root_str,
+            done,
+            total,
+            message: if reset_unfinished {
+                "已彻底终止识别并清理未完成批次（已保存页均保留）".into()
+            } else {
+                "已彻底终止本次识别（已保存页均保留）".into()
+            },
+            finished: true,
+            error: None,
+        },
+    );
+    if reset_unfinished {
+        // Attempt reset cleanly once any detached worker releases ocr.lock
+        std::thread::spawn(move || {
+            for _ in 0..20 {
+                if let Ok(b) = Project::open(&canonical) {
+                    let mut all_ok = true;
+                    for c in b.chunk_statuses() {
+                        if c.state != "completed" && c.state != "pending" {
+                            if b.reset_chunk(c.index).is_err() {
+                                all_ok = false;
+                            }
+                        }
+                    }
+                    if all_ok {
+                        break;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+        });
     }
     Ok(())
 }
@@ -2341,6 +2435,7 @@ pub fn run() {
             import_ocr_job_dir,
             start_project_ocr,
             pause_project_ocr,
+            abort_project_ocr,
             re_ocr_single_page,
             load_page_data,
             save_page_text,

@@ -4762,9 +4762,10 @@ dependencies = [
 
 [[package]]
 name = "telysta-scribe"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "dirs",
+ "flate2",
  "keyring",
  "pdfium-render",
  "pulldown-cmark",
