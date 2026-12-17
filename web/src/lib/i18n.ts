@@ -15,7 +15,7 @@ const MESSAGES: Record<Locale, Record<string, string>> = {
     aiAssistant: "AI 助手",
     settingsAi: "设置",
     ready: "就绪。",
-    footerTagline: "TelystaScribe v0.3.2 · 历史文献校对与独立 EPUB 3 排版工作台",
+    footerTagline: "TelystaScribe v0.3.3 · 历史文献校对与独立 EPUB 3 排版工作台",
   },
   en: {
     library: "Library",
@@ -29,7 +29,7 @@ const MESSAGES: Record<Locale, Record<string, string>> = {
     aiAssistant: "AI Assistant",
     settingsAi: "Settings",
     ready: "Ready.",
-    footerTagline: "TelystaScribe v0.3.2 · Historical OCR Proofreading & Standalone EPUB 3 Studio",
+    footerTagline: "TelystaScribe v0.3.3 · Historical OCR Proofreading & Standalone EPUB 3 Studio",
   },
 };
 

@@ -333,8 +333,8 @@ export function SettingsModal({ openModal, onClose, onNotify }: Props) {
             </h2>
             <p className="text-xs text-[#547063]">
               {tr(
-                "所有 API Key 均分槽存入操作系统凭据库（钥匙串 / 凭据管理器），配置文件仅保存非敏感参数",
-                "All API keys are stored in OS Keychain / Credential Manager; config files hold non-secret parameters only."
+                "所有密钥合并存入系统凭据库单一保险库条目（单次会话最多解锁一次；亦支持环境变量如 TELYSTA_PADDLE_TOKEN / DEEPSEEK_API_KEY 免钥匙串弹窗）",
+                "All secrets are stored in a single OS Keychain vault item (at most one unlock per session; optional env vars like TELYSTA_PADDLE_TOKEN / DEEPSEEK_API_KEY bypass Keychain prompts)."
               )}
             </p>
           </div>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   BookOpen,
@@ -139,6 +140,32 @@ export function ProofreadStage({
   const [filterMode, setFilterMode] = useState<"all" | "suspect" | "unreviewed">("all");
   const [hygieneUndo, setHygieneUndo] = useState<string | null>(null);
   const [showHygiene, setShowHygiene] = useState(false);
+  const [hygienePos, setHygienePos] = useState<{ top: number; left: number } | null>(null);
+  const hygieneWrapRef = useRef<HTMLDivElement>(null);
+  const hygieneMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showHygiene) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        hygieneWrapRef.current?.contains(target) ||
+        hygieneMenuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setShowHygiene(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowHygiene(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [showHygiene]);
   const scanScrollRef = useRef<HTMLDivElement>(null);
   const panState = useRef<{ active: boolean; x: number; y: number; sl: number; st: number }>({
     active: false,
@@ -1227,55 +1254,76 @@ window.addEventListener("message", function(ev) {
                 </>
               )}
               {rightMode !== "reader" && payload?.text !== null && (
-                <div className="relative">
+                <div ref={hygieneWrapRef} className="inline-flex">
                   <IconTipButton
                     active={showHygiene}
-                    tip={tr("本页排版清洗（伪公式 / 标点 / 断行）", "Page hygiene tools (pseudo-LaTeX, punctuation, line unwrap)")}
-                    onClick={() => setShowHygiene((s) => !s)}
+                    tip={tr(
+                      "本页排版清洗（伪公式 / 标点 / 断行）",
+                      "Page hygiene tools (pseudo-LaTeX, punctuation, line unwrap)"
+                    )}
+                    onClick={() => {
+                      if (!showHygiene && hygieneWrapRef.current) {
+                        const rect = hygieneWrapRef.current.getBoundingClientRect();
+                        const menuW = 216;
+                        const left = Math.max(
+                          8,
+                          Math.min(window.innerWidth - menuW - 8, rect.left)
+                        );
+                        setHygienePos({ top: rect.bottom + 6, left });
+                      }
+                      setShowHygiene((s) => !s);
+                    }}
                     className="border border-[#c6d4cb] bg-white"
                   >
                     <Wand2 className="h-3.5 w-3.5" />
                   </IconTipButton>
-                  {showHygiene && (
-                    <div className="absolute left-0 top-7 z-30 w-48 rounded-md border border-[#c6d4cb] bg-white py-1 shadow-lg">
-                      <button
-                        onClick={() => runHygiene("pseudo_latex")}
-                        className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
+                  {showHygiene &&
+                    hygienePos &&
+                    createPortal(
+                      <div
+                        ref={hygieneMenuRef}
+                        style={{ top: `${hygienePos.top}px`, left: `${hygienePos.left}px` }}
+                        className="fixed z-[10040] w-54 rounded-md border border-[#c6d4cb] bg-white py-1 text-xs shadow-xl"
                       >
-                        清理 OCR 伪 LaTeX 公式
-                      </button>
-                      <button
-                        onClick={() => runHygiene("cjk_spaces")}
-                        className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
-                      >
-                        清理汉字间多余空格
-                      </button>
-                      <button
-                        onClick={() => runHygiene("fullwidth_punct")}
-                        className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
-                      >
-                        标点全角规范化
-                      </button>
-                      <button
-                        onClick={() => runHygiene("unwrap_lines")}
-                        className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
-                      >
-                        合并段内多余单换行
-                      </button>
-                      <button
-                        onClick={() => runHygiene("curly_quotes")}
-                        className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
-                      >
-                        直引号转中文弯引号 “”
-                      </button>
-                      <button
-                        onClick={() => runHygiene("corner_quotes")}
-                        className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
-                      >
-                        引号转直角引号 「」
-                      </button>
-                    </div>
-                  )}
+                        <button
+                          onClick={() => runHygiene("pseudo_latex")}
+                          className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
+                        >
+                          {tr("清理 OCR 伪 LaTeX 公式", "Unwrap OCR pseudo-LaTeX")}
+                        </button>
+                        <button
+                          onClick={() => runHygiene("cjk_spaces")}
+                          className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
+                        >
+                          {tr("清理汉字间多余空格", "Strip stray CJK spaces")}
+                        </button>
+                        <button
+                          onClick={() => runHygiene("fullwidth_punct")}
+                          className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
+                        >
+                          {tr("标点全角规范化", "Normalize full-width punctuation")}
+                        </button>
+                        <button
+                          onClick={() => runHygiene("unwrap_lines")}
+                          className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
+                        >
+                          {tr("合并段内多余单换行", "Unwrap hard paragraph breaks")}
+                        </button>
+                        <button
+                          onClick={() => runHygiene("curly_quotes")}
+                          className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
+                        >
+                          {tr("直引号转中文弯引号 “”", "Convert quotes to “ ”")}
+                        </button>
+                        <button
+                          onClick={() => runHygiene("corner_quotes")}
+                          className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
+                        >
+                          {tr("引号转直角引号 「」", "Convert quotes to 「 」")}
+                        </button>
+                      </div>,
+                      document.body
+                    )}
                 </div>
               )}
               {hygieneUndo !== null && (
@@ -1283,11 +1331,11 @@ window.addEventListener("message", function(ev) {
                   onClick={() => {
                     handleTextChange(hygieneUndo);
                     setHygieneUndo(null);
-                    onNotify("已撤销上次清洗。");
+                    onNotify(tr("已撤销上次清洗。", "Undid last hygiene cleanup."));
                   }}
                   className="rounded border border-[#d9c9b4] bg-[#fbf6ec] px-2 py-0.5 text-[#7a5219]"
                 >
-                  撤销清洗
+                  {tr("撤销清洗", "Undo")}
                 </button>
               )}
             </div>
@@ -1299,15 +1347,15 @@ window.addEventListener("message", function(ev) {
                     onClick={() => setReaderVertical((v) => !v)}
                     className="rounded border border-[#c6d4cb] bg-white px-2 py-0.5 text-[#173c30] hover:bg-[#edf3ee]"
                   >
-                    {readerVertical ? "竖排" : "横排"}
+                    {readerVertical ? tr("竖排", "RTL") : tr("横排", "LTR")}
                   </button>
                   <Select
                     value={readerTheme}
                     onChange={(v) => setReaderTheme(v as ReaderTheme)}
                     options={[
-                      { value: "paper", label: "纸白" },
-                      { value: "sepia", label: "护眼" },
-                      { value: "dark", label: "深色" },
+                      { value: "paper", label: tr("纸白", "Paper") },
+                      { value: "sepia", label: tr("护眼", "Sepia") },
+                      { value: "dark", label: tr("深色", "Dark") },
                     ]}
                   />
                   <button

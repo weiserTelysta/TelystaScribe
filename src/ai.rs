@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 const CONFIG_FILE: &str = "ai-config.json";
 const KEYRING_SERVICE: &str = "TelystaScribe";
+const VAULT_ACCOUNT: &str = "vault-v1";
 const PADDLE_ACCOUNT: &str = "PaddleOCR AI Studio";
 const CUSTOM_OCR_ACCOUNT: &str = "Custom OCR API";
 const MAX_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
@@ -349,63 +350,131 @@ pub fn sanitize_secret(raw: &str) -> String {
         .to_owned()
 }
 
-fn secret_cache() -> &'static Mutex<HashMap<String, Option<String>>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+#[derive(Default)]
+struct VaultState {
+    vault_loaded: bool,
+    secrets: HashMap<String, String>,
+    legacy_checked: std::collections::HashSet<String>,
 }
 
-fn read_keyring_cached(account: &str) -> Result<Option<String>, String> {
-    if let Some(cached) = secret_cache().lock().unwrap().get(account).cloned() {
-        return Ok(cached);
+fn vault_state() -> &'static Mutex<VaultState> {
+    static STATE: OnceLock<Mutex<VaultState>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(VaultState::default()))
+}
+
+fn ensure_vault_loaded(state: &mut VaultState) {
+    if state.vault_loaded {
+        return;
     }
-    match keyring_entry(account)?.get_password() {
-        Ok(secret) if !secret.trim().is_empty() => {
-            secret_cache()
-                .lock()
-                .unwrap()
-                .insert(account.to_owned(), Some(secret.clone()));
-            Ok(Some(secret))
+    let Ok(entry) = keyring_entry(VAULT_ACCOUNT) else {
+        return;
+    };
+    match entry.get_password() {
+        Ok(raw) => {
+            state.vault_loaded = true;
+            if let Ok(map) = serde_json::from_str::<HashMap<String, String>>(&raw) {
+                for (k, v) in map {
+                    if !v.trim().is_empty() {
+                        state.secrets.insert(k, v);
+                    }
+                }
+            }
         }
-        Ok(_) | Err(keyring::Error::NoEntry) => {
-            secret_cache()
-                .lock()
-                .unwrap()
-                .insert(account.to_owned(), None);
-            Ok(None)
+        Err(keyring::Error::NoEntry) => {
+            state.vault_loaded = true;
         }
-        Err(other) => Err(format!("无法读取系统凭据库。{other}")),
+        Err(_) => {
+            // Do not cache transient/cancelled Keychain access failures so explicit retries can re-prompt.
+        }
     }
+}
+
+fn persist_vault(state: &VaultState) -> Result<(), String> {
+    let serialized = serde_json::to_string(&state.secrets).map_err(|e| e.to_string())?;
+    keyring_entry(VAULT_ACCOUNT)?
+        .set_password(&serialized)
+        .map_err(|e| format!("写入系统凭据库失败。{e}"))
+}
+
+fn get_vault_secret(vault_key: &str, legacy_account: Option<&str>) -> Result<Option<String>, String> {
+    let mut state = vault_state().lock().unwrap();
+    ensure_vault_loaded(&mut state);
+    if let Some(val) = state.secrets.get(vault_key) {
+        return Ok(Some(val.clone()));
+    }
+    // Transparent one-time fallback migration from pre-v0.3.3 per-account keyring entries
+    if let Some(legacy) = legacy_account
+        && !state.legacy_checked.contains(legacy)
+        && let Ok(entry) = keyring_entry(legacy)
+    {
+        match entry.get_password() {
+            Ok(secret) if !secret.trim().is_empty() => {
+                state.legacy_checked.insert(legacy.to_owned());
+                state.secrets.insert(vault_key.to_owned(), secret.clone());
+                // Best-effort migrate into single vault-v1 entry so future runs only unlock 1 item
+                let _ = persist_vault(&state);
+                return Ok(Some(secret));
+            }
+            Ok(_) | Err(keyring::Error::NoEntry) => {
+                state.legacy_checked.insert(legacy.to_owned());
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(None)
+}
+
+fn set_vault_secret(vault_key: &str, secret: String) -> Result<(), String> {
+    let mut state = vault_state().lock().unwrap();
+    ensure_vault_loaded(&mut state);
+    state.secrets.insert(vault_key.to_owned(), secret);
+    persist_vault(&state)
+}
+
+fn delete_vault_secret(vault_key: &str, legacy_account: Option<&str>) -> Result<(), String> {
+    let mut state = vault_state().lock().unwrap();
+    ensure_vault_loaded(&mut state);
+    state.secrets.remove(vault_key);
+    let _ = persist_vault(&state);
+    if let Some(legacy) = legacy_account
+        && let Ok(entry) = keyring_entry(legacy)
+    {
+        let _ = entry.delete_credential();
+    }
+    Ok(())
 }
 
 pub fn save_paddle_key(token: &str) -> Result<(), String> {
     let clean = sanitize_secret(token);
     crate::paddle::authorization(&clean)?;
-    keyring_entry(PADDLE_ACCOUNT)?
-        .set_password(&clean)
-        .map_err(|e| format!("保存 PaddleOCR 凭据失败。{e}"))?;
-    secret_cache()
-        .lock()
-        .unwrap()
-        .insert(PADDLE_ACCOUNT.to_owned(), Some(clean));
-    Ok(())
+    set_vault_secret("paddle", clean)
 }
 
 pub fn read_paddle_key() -> Result<String, String> {
-    match read_keyring_cached(PADDLE_ACCOUNT)? {
+    for env_name in ["TELYSTA_PADDLE_TOKEN", "PADDLE_OCR_TOKEN"] {
+        if let Ok(val) = std::env::var(env_name)
+            && !val.trim().is_empty()
+        {
+            return Ok(sanitize_secret(&val));
+        }
+    }
+    match get_vault_secret("paddle", Some(PADDLE_ACCOUNT))? {
         Some(secret) => Ok(secret),
         None => Err("请在设置中保存 OCR Access Token。".into()),
     }
 }
 
 pub fn has_paddle_key_cached(config: &AiConfig) -> bool {
+    if ["TELYSTA_PADDLE_TOKEN", "PADDLE_OCR_TOKEN"]
+        .iter()
+        .any(|k| std::env::var(k).is_ok_and(|v| !v.trim().is_empty()))
+    {
+        return true;
+    }
     if config.ocr.paddle_key_saved {
         return true;
     }
-    secret_cache()
-        .lock()
-        .unwrap()
-        .get(PADDLE_ACCOUNT)
-        .is_some_and(|v| v.is_some())
+    vault_state().lock().unwrap().secrets.contains_key("paddle")
 }
 
 pub fn save_custom_ocr_key(key: &str) -> Result<(), String> {
@@ -413,29 +482,32 @@ pub fn save_custom_ocr_key(key: &str) -> Result<(), String> {
     if clean.is_empty() || clean.len() > 8192 || !clean.bytes().all(|b| b.is_ascii_graphic()) {
         return Err("自定义 OCR API Key 格式无效。".into());
     }
-    keyring_entry(CUSTOM_OCR_ACCOUNT)?
-        .set_password(&clean)
-        .map_err(|e| format!("保存自定义 OCR 凭据失败。{e}"))?;
-    secret_cache()
-        .lock()
-        .unwrap()
-        .insert(CUSTOM_OCR_ACCOUNT.to_owned(), Some(clean));
-    Ok(())
+    set_vault_secret("custom_ocr", clean)
 }
 
 pub fn read_custom_ocr_key() -> Option<String> {
-    read_keyring_cached(CUSTOM_OCR_ACCOUNT).ok().flatten()
+    if let Ok(val) = std::env::var("TELYSTA_CUSTOM_OCR_KEY")
+        && !val.trim().is_empty()
+    {
+        return Some(sanitize_secret(&val));
+    }
+    get_vault_secret("custom_ocr", Some(CUSTOM_OCR_ACCOUNT))
+        .ok()
+        .flatten()
 }
 
 pub fn has_custom_ocr_key_cached(config: &AiConfig) -> bool {
+    if std::env::var("TELYSTA_CUSTOM_OCR_KEY").is_ok_and(|v| !v.trim().is_empty()) {
+        return true;
+    }
     if config.ocr.custom_ocr_key_saved {
         return true;
     }
-    secret_cache()
+    vault_state()
         .lock()
         .unwrap()
-        .get(CUSTOM_OCR_ACCOUNT)
-        .is_some_and(|v| v.is_some())
+        .secrets
+        .contains_key("custom_ocr")
 }
 
 fn provider_account(provider_id: &str) -> String {
@@ -448,23 +520,12 @@ pub fn save_provider_key(provider_id: &str, key: &str) -> Result<(), String> {
         return Err("API Key 格式无效（仅允许可见 ASCII 字符，请检查是否误粘了中文或空格）。".into());
     }
     let account = provider_account(provider_id);
-    keyring_entry(&account)?
-        .set_password(&clean)
-        .map_err(|e| format!("保存 API Key 失败。{e}"))?;
-    secret_cache()
-        .lock()
-        .unwrap()
-        .insert(account, Some(clean));
-    Ok(())
+    set_vault_secret(&account, clean)
 }
 
 pub fn delete_provider_key(provider_id: &str) -> Result<(), String> {
     let account = provider_account(provider_id);
-    secret_cache().lock().unwrap().remove(&account);
-    match keyring_entry(&account)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("删除 API Key 失败。{e}")),
-    }
+    delete_vault_secret(&account, Some(&account))
 }
 
 pub fn resolve_provider_key(provider: &ProviderConfig) -> Option<String> {
@@ -476,9 +537,8 @@ pub fn resolve_provider_key(provider: &ProviderConfig) -> Option<String> {
     {
         return Some(val);
     }
-    read_keyring_cached(&provider_account(&provider.id))
-        .ok()
-        .flatten()
+    let account = provider_account(&provider.id);
+    get_vault_secret(&account, Some(&account)).ok().flatten()
 }
 
 /// Non-prompting key status check for UI rendering (NEVER triggers OS Keychain dialogs).
@@ -491,11 +551,11 @@ pub fn key_source(provider: &ProviderConfig) -> &'static str {
         return "env";
     }
     if provider.key_saved
-        || secret_cache()
+        || vault_state()
             .lock()
             .unwrap()
-            .get(&provider_account(&provider.id))
-            .is_some_and(|v| v.is_some())
+            .secrets
+            .contains_key(&provider_account(&provider.id))
     {
         return "keyring";
     }
