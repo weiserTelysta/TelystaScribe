@@ -5,35 +5,62 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>TelystaScribe — Historical Book OCR Proofreading &amp; EPUB 3 Studio</title>
   <meta name="description" content="Desktop + CLI workbench for scanned historical book OCR, human-in-the-loop AI proofreading, and standalone-capable professional EPUB 3 publishing." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Serif+SC:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;1,8..60,400&display=swap"
+    rel="stylesheet"
+  />
   <style>
     :root {
-      --bg: #f6f4ee;
-      --bg-card: #ffffff;
-      --bg-tint: #eef3ee;
-      --ink: #162e26;
-      --ink-muted: #4b655a;
-      --accent: #1d5948;
-      --accent-hover: #154537;
-      --gold: #9a6b24;
-      --gold-soft: #fbf4e4;
-      --border: #d5dfd7;
-      --radius: 14px;
-      --shadow: 0 12px 32px -12px rgba(20, 50, 38, 0.12);
+      --paper: #f6f3ec;
+      --paper-alt: #efebe1;
+      --surface: #fcfaf5;
+      --ink: #172520;
+      --ink-secondary: #4c5b54;
+      --ink-muted: #76847d;
+      --accent: #1b5040;
+      --accent-hover: #133d30;
+      --accent-soft: rgba(27, 80, 64, 0.08);
+      --vermilion: #9b3526;
+      --vermilion-soft: rgba(155, 53, 38, 0.09);
+      --ochre: #8a5e1e;
+      --ochre-soft: #f9f2e2;
+      --hairline: rgba(23, 37, 32, 0.13);
+      --hairline-strong: rgba(23, 37, 32, 0.24);
+      --shadow-frame: 0 14px 36px -18px rgba(23, 37, 32, 0.16);
+
+      --font-serif: "Source Serif 4", "Noto Serif SC", "Source Han Serif SC", "Songti SC", Georgia, serif;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
     }
+
     * { box-sizing: border-box; }
     html { scroll-behavior: smooth; }
     body {
       margin: 0;
-      background: var(--bg);
+      background: var(--paper);
       color: var(--ink);
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
-      line-height: 1.65;
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.72;
       -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
     }
+
+    html[lang="zh-CN"] body {
+      line-height: 1.8;
+    }
+
     a { color: var(--accent); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    code, pre {
-      font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    button { font-family: inherit; }
+    code, pre { font-family: var(--font-mono); }
+
+    :focus-visible {
+      outline: 1.5px solid var(--accent);
+      outline-offset: 3px;
     }
 
     /* Navigation */
@@ -41,320 +68,732 @@
       position: sticky;
       top: 0;
       z-index: 50;
-      backdrop-filter: blur(12px);
-      background: rgba(246, 244, 238, 0.88);
-      border-bottom: 1px solid var(--border);
+      background: rgba(246, 243, 236, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--hairline);
     }
     .nav-wrap {
       max-width: 1120px;
       margin: 0 auto;
-      padding: 14px 24px;
+      padding: 0 28px;
+      height: 62px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
+      gap: 20px;
     }
     .brand {
-      font-family: "Georgia", "Songti SC", "Noto Serif CJK SC", serif;
-      font-size: 1.25rem;
-      font-weight: 700;
-      letter-spacing: -0.02em;
+      display: inline-flex;
+      align-items: baseline;
+      gap: 10px;
+      font-family: var(--font-serif);
+      font-size: 1.24rem;
+      font-weight: 600;
+      letter-spacing: -0.015em;
       color: var(--ink);
       text-decoration: none !important;
+      white-space: nowrap;
+    }
+    .brand-ver {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      font-weight: 400;
+      letter-spacing: 0.04em;
+      color: var(--ink-muted);
     }
     .nav-links {
       display: flex;
       align-items: center;
-      gap: 22px;
-      font-size: 0.9rem;
+      gap: 26px;
+      font-size: 0.875rem;
     }
-    .nav-links a { color: var(--ink-muted); font-weight: 500; }
+    .nav-links a {
+      color: var(--ink-secondary);
+      font-weight: 400;
+      padding: 4px 0;
+      white-space: nowrap;
+      transition: color 0.2s var(--ease);
+    }
     .nav-links a:hover { color: var(--ink); text-decoration: none; }
-    .nav-actions { display: flex; align-items: center; gap: 10px; }
-    .lang-btn {
-      border: 1px solid var(--border);
-      background: var(--bg-card);
-      color: var(--ink);
-      border-radius: 8px;
-      padding: 6px 12px;
-      font-size: 0.82rem;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background 0.15s, border-color 0.15s;
+
+    /* Equal-height editorial header controls */
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
     }
-    .lang-btn:hover { background: var(--bg-tint); border-color: var(--accent); }
+    .lang-switch {
+      display: inline-flex;
+      align-items: stretch;
+      height: 32px;
+      padding: 2px;
+      border: 1px solid var(--hairline-strong);
+      border-radius: 5px;
+      background: var(--surface);
+    }
+    .lang-opt {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 34px;
+      padding: 0 8px;
+      border: 0;
+      border-radius: 3px;
+      background: transparent;
+      color: var(--ink-muted);
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      font-weight: 500;
+      line-height: 1;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.16s var(--ease), color 0.16s var(--ease);
+    }
+    .lang-opt:hover { color: var(--ink); }
+    .lang-opt[aria-pressed="true"] {
+      background: var(--ink);
+      color: var(--paper);
+    }
+    .nav-github {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 12px;
+      border: 1px solid var(--accent);
+      border-radius: 5px;
+      background: var(--accent);
+      color: #f8f6f0;
+      font-size: 0.8rem;
+      font-weight: 500;
+      line-height: 1;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+      text-decoration: none !important;
+      transition: background 0.16s var(--ease), border-color 0.16s var(--ease);
+    }
+    .nav-github:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+    .nav-github svg { flex-shrink: 0; }
+
+    /* Shared Buttons */
     .btn {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      border-radius: 9px;
-      padding: 10px 18px;
-      font-size: 0.92rem;
-      font-weight: 600;
+      justify-content: center;
+      gap: 7px;
+      height: 40px;
+      padding: 0 18px;
+      border-radius: 5px;
+      font-size: 0.88rem;
+      font-weight: 500;
+      line-height: 1;
       border: 1px solid transparent;
       cursor: pointer;
-      transition: all 0.15s ease;
+      white-space: nowrap;
       text-decoration: none !important;
+      transition: background 0.16s var(--ease), border-color 0.16s var(--ease), color 0.16s var(--ease);
     }
     .btn-primary {
       background: var(--accent);
-      color: #fff;
+      border-color: var(--accent);
+      color: #f8f6f0;
     }
-    .btn-primary:hover { background: var(--accent-hover); transform: translateY(-1px); }
-    .btn-secondary {
-      background: var(--bg-card);
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+    .btn-outline {
+      background: transparent;
+      border-color: var(--hairline-strong);
       color: var(--ink);
-      border-color: var(--border);
     }
-    .btn-secondary:hover { background: var(--bg-tint); border-color: #afc2b7; }
-    .btn-sm { padding: 7px 13px; font-size: 0.84rem; }
-
-    /* Sections */
-    .container { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
-    section { padding: 72px 0; }
-    .section-head { max-width: 720px; margin-bottom: 40px; }
-    .eyebrow {
-      display: inline-block;
-      font-size: 0.76rem;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
+    .btn-outline:hover {
+      background: var(--surface);
+      border-color: var(--ink);
+    }
+    .btn-text {
+      padding: 0 6px;
+      color: var(--ink-secondary);
+      border-color: transparent;
+      background: transparent;
+    }
+    .btn-text:hover {
       color: var(--accent);
-      background: #e4f0ea;
-      padding: 4px 10px;
-      border-radius: 999px;
-      margin-bottom: 12px;
+      text-decoration: underline !important;
+      text-underline-offset: 4px;
     }
+
+    /* Layout & Typography */
+    .container { max-width: 1120px; margin: 0 auto; padding: 0 28px; }
+    section { padding: 76px 0; }
+    .surface-alt {
+      background: var(--paper-alt);
+      border-top: 1px solid var(--hairline);
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .section-head { max-width: 680px; margin-bottom: 44px; }
+    .kicker {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 500;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+    .kicker::before {
+      content: "";
+      display: inline-block;
+      width: 18px;
+      height: 1px;
+      background: var(--accent);
+      opacity: 0.7;
+    }
+    html[lang="zh-CN"] .kicker {
+      letter-spacing: 0.1em;
+    }
+
     h1, h2, h3 {
-      font-family: "Georgia", "Songti SC", "Noto Serif CJK SC", serif;
-      line-height: 1.25;
+      font-family: var(--font-serif);
+      font-weight: 600;
       margin: 0;
+      color: var(--ink);
+      font-synthesis: none;
     }
-    h1 { font-size: clamp(2.1rem, 4.4vw, 3.2rem); letter-spacing: -0.025em; }
-    h2 { font-size: clamp(1.6rem, 3vw, 2.15rem); letter-spacing: -0.015em; margin-bottom: 12px; }
-    h3 { font-size: 1.12rem; margin-bottom: 8px; }
-    .lead { font-size: 1.08rem; color: var(--ink-muted); margin: 18px 0 28px; }
-    .muted { color: var(--ink-muted); }
+    h1 {
+      font-size: clamp(2.15rem, 3.9vw, 3.05rem);
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    html[lang="zh-CN"] h1 {
+      font-size: clamp(1.92rem, 3.25vw, 2.58rem);
+      line-height: 1.28;
+      letter-spacing: 0.005em;
+    }
+    h2 {
+      font-size: clamp(1.55rem, 2.6vw, 2.08rem);
+      line-height: 1.22;
+      letter-spacing: -0.015em;
+      margin-bottom: 14px;
+      text-wrap: balance;
+    }
+    html[lang="zh-CN"] h2 {
+      font-size: clamp(1.42rem, 2.3vw, 1.88rem);
+      line-height: 1.34;
+      letter-spacing: 0.005em;
+    }
+    h3 {
+      font-size: 1.05rem;
+      line-height: 1.38;
+      margin-bottom: 8px;
+    }
+    html[lang="zh-CN"] h3 {
+      font-size: 1.02rem;
+      line-height: 1.45;
+    }
+    .lead {
+      font-size: 1.02rem;
+      color: var(--ink-secondary);
+      margin: 20px 0 30px;
+      max-width: 540px;
+    }
+    html[lang="zh-CN"] .lead {
+      font-size: 0.98rem;
+      line-height: 1.85;
+    }
+    .muted {
+      color: var(--ink-secondary);
+      margin: 0;
+      font-size: 0.95rem;
+    }
 
     /* Hero */
     .hero {
-      padding: 72px 0 56px;
-      background:
-        radial-gradient(900px 420px at 85% -10%, rgba(29, 89, 72, 0.10), transparent 65%),
-        radial-gradient(700px 360px at 10% 10%, rgba(154, 107, 36, 0.08), transparent 65%);
-      border-bottom: 1px solid var(--border);
+      padding: 68px 0 72px;
+      border-bottom: 1px solid var(--hairline);
     }
     .hero-grid {
       display: grid;
-      grid-template-columns: 1.05fr 1fr;
-      gap: 44px;
+      grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.08fr);
+      gap: 48px;
       align-items: center;
     }
-    .hero-cta { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }
-    .hero-meta {
+    .hero-stack {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .hero-stack-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--accent);
+      flex-shrink: 0;
+    }
+    .hero-cta {
       display: flex;
       flex-wrap: wrap;
-      gap: 18px;
-      font-size: 0.84rem;
+      align-items: center;
+      gap: 10px 12px;
+      margin-bottom: 28px;
+    }
+    .hero-meta {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px 20px;
+      padding-top: 20px;
+      border-top: 1px solid var(--hairline);
+      font-size: 0.82rem;
       color: var(--ink-muted);
     }
+    .hero-meta span {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
     .hero-meta span::before {
-      content: "•";
-      margin-right: 7px;
+      content: "—";
       color: var(--accent);
-      font-weight: 700;
+      opacity: 0.65;
+      flex-shrink: 0;
     }
 
-    /* Interactive Workspace Mockup */
-    .mockup {
-      background: #fff;
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      box-shadow: var(--shadow);
+    /* Scholarly Proof-Sheet Interactive Specimen */
+    .specimen {
+      background: var(--surface);
+      border: 1px solid var(--hairline-strong);
+      border-radius: 6px;
+      box-shadow: var(--shadow-frame);
       overflow: hidden;
     }
-    .mock-bar {
+    .specimen-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px 14px;
-      background: #f2f6f2;
-      border-bottom: 1px solid var(--border);
-      font-size: 0.76rem;
+      gap: 12px;
+      padding: 9px 14px;
+      background: var(--paper-alt);
+      border-bottom: 1px solid var(--hairline);
     }
-    .dots { display: flex; gap: 6px; }
-    .dots i { width: 9px; height: 9px; border-radius: 50%; display: block; background: #cbd7cf; }
-    .mock-tabs { display: flex; gap: 4px; }
+    .specimen-file {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .specimen-tabs {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border: 1px solid var(--hairline);
+      border-radius: 4px;
+      background: var(--paper);
+      flex-shrink: 0;
+    }
     .mock-tab {
-      border: none;
+      height: 24px;
+      padding: 0 9px;
+      border: 0;
+      border-radius: 3px;
       background: transparent;
       color: var(--ink-muted);
-      font-size: 0.74rem;
-      padding: 4px 9px;
-      border-radius: 6px;
+      font-size: 0.72rem;
+      font-weight: 500;
+      line-height: 1;
       cursor: pointer;
-      font-weight: 600;
+      white-space: nowrap;
+      transition: background 0.15s, color 0.15s;
     }
-    .mock-tab.active { background: #fff; color: var(--accent); box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
-    .mock-body {
+    .mock-tab:hover { color: var(--ink); }
+    .mock-tab.active {
+      background: var(--ink);
+      color: var(--paper);
+    }
+    .specimen-status {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--accent);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .specimen-body {
       display: grid;
-      grid-template-columns: 1fr 1.2fr 0.95fr;
-      min-height: 290px;
-      font-size: 0.76rem;
+      grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr) minmax(0, 1.04fr);
+      min-height: 296px;
     }
-    .mock-pane { padding: 14px; border-right: 1px solid #e4ece6; }
-    .mock-pane:last-child { border-right: none; background: #fafcf9; }
-    .mock-label {
-      font-size: 0.68rem;
-      font-weight: 700;
+    .specimen-pane {
+      padding: 15px 14px;
+      border-right: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .specimen-pane:last-child {
+      border-right: none;
+      background: #f8f6f0;
+    }
+    .pane-label {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.09em;
       text-transform: uppercase;
-      letter-spacing: 0.06em;
       color: var(--ink-muted);
-      margin-bottom: 10px;
+      margin-bottom: 11px;
+      white-space: nowrap;
     }
-    .mock-scan {
-      background: #f4efe4;
-      border: 1px solid #dfd6c1;
-      border-radius: 8px;
-      padding: 12px;
-      font-family: "Georgia", "Songti SC", serif;
-      color: #463a28;
-      line-height: 1.75;
+    .scan-leaf {
+      background: #f1eadb;
+      border: 1px solid #dbd0b8;
+      border-radius: 3px;
+      padding: 13px 12px;
+      font-family: var(--font-serif);
+      font-size: 13.5px;
+      font-weight: 500;
+      color: #3a3020;
+      line-height: 1.85;
+      font-synthesis: none;
+    }
+    .scan-title,
+    .reader-title {
+      font-weight: 600;
+      margin-bottom: 7px;
+      letter-spacing: 0.02em;
     }
     .mock-reader {
-      font-family: "Georgia", "Songti SC", serif;
-      line-height: 1.85;
-      color: #1c2824;
+      font-family: var(--font-serif);
+      font-size: 13.5px;
+      font-weight: 500;
+      line-height: 1.9;
+      color: var(--ink);
+      font-synthesis: none;
     }
     .mock-reader.vertical {
       writing-mode: vertical-rl;
-      height: 225px;
+      height: 218px;
       width: 100%;
+      padding: 4px 2px;
       overflow: hidden;
+    }
+    .mock-reader.vertical .reader-title {
+      margin-bottom: 0;
+      margin-left: 10px;
     }
     .mock-reader mark {
-      background: #fde68a;
-      color: #1c1917;
-      padding: 0 3px;
-      border-radius: 3px;
+      background: rgba(155, 53, 38, 0.13);
+      color: var(--vermilion);
+      padding: 0 2px;
+      border-block-end: 1px solid rgba(155, 53, 38, 0.45);
+      border-radius: 1px;
     }
-    .mock-diff {
-      border: 1px solid var(--border);
-      background: #fff;
-      border-radius: 8px;
-      padding: 9px;
+    .mock-reader mark.is-resolved {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-block-end-color: rgba(27, 80, 64, 0.45);
+    }
+
+    .diff-card {
+      border: 1px solid var(--hairline);
+      background: var(--surface);
+      border-radius: 4px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+    .diff-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 6px;
+      border-radius: 3px;
+      font-family: var(--font-serif);
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.5;
+    }
+    .diff-old {
+      background: var(--vermilion-soft);
+      color: var(--vermilion);
+      margin-bottom: 4px;
+    }
+    .diff-old s {
+      text-decoration-thickness: 1px;
+      text-decoration-color: rgba(155, 53, 38, 0.55);
+    }
+    .diff-new {
+      background: var(--accent-soft);
+      color: var(--accent);
       margin-bottom: 8px;
     }
-    .diff-old { background: #fceee9; color: #962f1c; padding: 2px 5px; border-radius: 4px; text-decoration: line-through; display: block; margin-bottom: 4px; }
-    .diff-new { background: #e5f4ec; color: #165742; padding: 2px 5px; border-radius: 4px; display: block; margin-bottom: 6px; }
-    .diff-foot { display: flex; justify-content: space-between; align-items: center; color: var(--ink-muted); font-size: 0.7rem; }
-    .pill-ok { background: var(--accent); color: #fff; padding: 2px 7px; border-radius: 5px; font-weight: 600; }
-
-    /* Cards & Grids */
-    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; }
-    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
-    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
-    .card {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 24px;
-      box-shadow: 0 2px 8px rgba(22, 46, 38, 0.03);
+    .diff-sign {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      opacity: 0.7;
+      user-select: none;
     }
-    .card p { margin: 8px 0 0; font-size: 0.92rem; color: var(--ink-muted); }
-    .step-num {
+    .diff-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--hairline);
+    }
+    .diff-reason {
+      font-size: 0.7rem;
+      line-height: 1.35;
+      color: var(--ink-muted);
+      min-width: 0;
+    }
+    .diff-action {
       display: inline-flex;
-      width: 30px;
-      height: 30px;
       align-items: center;
       justify-content: center;
-      border-radius: 8px;
-      background: var(--bg-tint);
+      height: 24px;
+      padding: 0 9px;
+      border: 1px solid var(--accent);
+      border-radius: 3px;
+      background: var(--accent);
+      color: #f8f6f0;
+      font-size: 0.7rem;
+      font-weight: 500;
+      line-height: 1;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+    }
+    .diff-action:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .diff-action.is-applied {
+      background: var(--paper-alt);
+      color: var(--ink-secondary);
+      border-color: var(--hairline-strong);
+    }
+    .diff-action.is-applied:hover {
+      background: #e5e0d4;
+      color: var(--ink);
+    }
+
+    .vision-note {
+      border: 1px solid rgba(138, 94, 30, 0.25);
+      border-left: 2px solid var(--ochre);
+      background: var(--ochre-soft);
+      border-radius: 3px;
+      padding: 9px 10px;
+      margin-top: auto;
+    }
+    .vision-note-title {
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--ochre);
+      margin-bottom: 3px;
+    }
+    .vision-note-desc {
+      font-size: 0.7rem;
+      line-height: 1.55;
+      color: #654a1f;
+    }
+
+    /* Editorial Grids (Hairline-ruled, zero cookie-cutter shadow cards) */
+    .ledger-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-top: 1px solid var(--hairline-strong);
+    }
+    .ledger-item {
+      padding: 26px 24px 12px 0;
+      border-right: 1px solid var(--hairline);
+    }
+    .ledger-item:not(:first-child) { padding-left: 24px; }
+    .ledger-item:last-child { border-right: none; padding-right: 0; }
+    .ledger-num {
+      display: block;
+      font-family: var(--font-serif);
+      font-style: italic;
+      font-size: 1.08rem;
+      font-weight: 500;
       color: var(--accent);
-      font-weight: 700;
-      font-size: 0.85rem;
       margin-bottom: 12px;
     }
+    .ledger-item p {
+      margin: 0;
+      font-size: 0.89rem;
+      color: var(--ink-secondary);
+    }
 
-    /* Feature Table */
-    .surface-alt { background: #eef3ee; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
-    .metrics {
+    .columns-3 {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 16px;
-      margin-top: 28px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 36px;
     }
-    .metric {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 18px;
+    .col-block {
+      padding-top: 20px;
+      border-top: 1px solid var(--hairline-strong);
     }
-    .metric strong {
+    .col-block p {
+      margin: 0;
+      font-size: 0.9rem;
+      color: var(--ink-secondary);
+    }
+
+    .spec-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      margin-top: 48px;
+      padding-top: 28px;
+      border-top: 1px solid var(--hairline);
+      gap: 24px;
+    }
+    .spec-cell {
+      padding-right: 16px;
+      border-right: 1px solid var(--hairline);
+    }
+    .spec-cell:last-child { border-right: none; padding-right: 0; }
+    .spec-cell strong {
       display: block;
-      font-family: "Georgia", serif;
-      font-size: 1.55rem;
+      font-family: var(--font-serif);
+      font-size: 1.75rem;
+      font-weight: 600;
       color: var(--accent);
-      line-height: 1.2;
+      line-height: 1.15;
+      margin-bottom: 6px;
+      letter-spacing: -0.02em;
     }
-    .metric span { font-size: 0.82rem; color: var(--ink-muted); }
+    .spec-cell span {
+      display: block;
+      font-size: 0.82rem;
+      line-height: 1.6;
+      color: var(--ink-muted);
+    }
 
-    /* Architecture Diagram */
-    .arch {
+    .rules-2 {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 16px;
-      margin-top: 24px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 52px;
+      border-top: 1px solid var(--hairline-strong);
     }
-    .arch-box {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-top: 3px solid var(--accent);
-      border-radius: 12px;
-      padding: 20px;
+    .rule-item {
+      padding: 26px 0;
+      border-bottom: 1px solid var(--hairline);
     }
-    .arch-box ul { margin: 10px 0 0; padding-left: 18px; color: var(--ink-muted); font-size: 0.88rem; }
-    .arch-box li { margin-bottom: 5px; }
+    .rule-item p {
+      margin: 0;
+      font-size: 0.91rem;
+      color: var(--ink-secondary);
+    }
 
-    /* Code Blocks */
+    .arch-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 32px;
+    }
+    .arch-col {
+      padding-top: 20px;
+      border-top: 2px solid var(--accent);
+    }
+    .arch-path {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: var(--accent);
+      margin-bottom: 8px;
+    }
+    .arch-col ul {
+      margin: 12px 0 0;
+      padding: 0;
+      list-style: none;
+    }
+    .arch-col li {
+      position: relative;
+      padding-left: 14px;
+      margin-bottom: 8px;
+      font-size: 0.88rem;
+      color: var(--ink-secondary);
+    }
+    .arch-col li::before {
+      content: "·";
+      position: absolute;
+      left: 0;
+      color: var(--accent);
+      font-weight: 700;
+    }
+
+    /* Code Plates */
+    .code-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 24px;
+    }
     .code-card {
-      background: #142620;
-      color: #e4efe9;
-      border-radius: 12px;
+      background: #17231e;
+      color: #e6eee9;
+      border-radius: 6px;
       overflow: hidden;
-      border: 1px solid #234036;
+      border: 1px solid #283b33;
     }
     .code-head {
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 12px;
       padding: 10px 16px;
-      background: #1b332b;
-      font-size: 0.8rem;
-      color: #a9c4b8;
+      background: #1d2d27;
+      border-bottom: 1px solid #283b33;
+      font-size: 0.78rem;
+      color: #b4c6bd;
     }
     .copy-btn {
-      background: rgba(255,255,255,0.08);
-      border: 1px solid rgba(255,255,255,0.16);
-      color: #e4efe9;
-      border-radius: 6px;
-      padding: 3px 9px;
-      font-size: 0.74rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 24px;
+      padding: 0 10px;
+      background: transparent;
+      border: 1px solid rgba(230, 238, 233, 0.22);
+      color: #e6eee9;
+      border-radius: 3px;
+      font-size: 0.72rem;
+      line-height: 1;
+      white-space: nowrap;
       cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
     }
-    .copy-btn:hover { background: rgba(255,255,255,0.16); }
+    .copy-btn:hover {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: rgba(230, 238, 233, 0.45);
+    }
     .code-card pre {
       margin: 0;
-      padding: 16px;
+      padding: 16px 18px;
       overflow-x: auto;
-      font-size: 0.83rem;
-      line-height: 1.6;
+      font-size: 0.82rem;
+      line-height: 1.68;
     }
 
+    /* Colophon Footer */
     footer {
-      border-top: 1px solid var(--border);
-      padding: 36px 0;
-      font-size: 0.86rem;
+      border-top: 1px solid var(--hairline);
+      padding: 36px 0 44px;
+      font-size: 0.84rem;
       color: var(--ink-muted);
     }
     .foot-wrap {
@@ -364,21 +803,55 @@
       align-items: center;
       gap: 16px;
     }
-    .foot-links { display: flex; flex-wrap: wrap; gap: 18px; }
+    .foot-brand {
+      font-family: var(--font-serif);
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .foot-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+    }
+    .foot-links a { color: var(--ink-secondary); }
+    .foot-links a:hover { color: var(--accent); }
 
-    @media (max-width: 920px) {
-      .hero-grid, .grid-2, .grid-3, .grid-4, .metrics, .arch { grid-template-columns: 1fr; }
-      .mock-body { grid-template-columns: 1fr; }
-      .mock-pane { border-right: none; border-bottom: 1px solid #e4ece6; }
+    @media (max-width: 980px) {
+      .hero-grid { grid-template-columns: 1fr; gap: 36px; }
+      .ledger-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: none; gap: 0 28px; }
+      .ledger-item { border-right: none; border-top: 1px solid var(--hairline-strong); padding: 22px 0 !important; }
+      .columns-3, .arch-grid { grid-template-columns: 1fr; gap: 28px; }
+      .spec-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .spec-cell:nth-child(2n) { border-right: none; }
+      .rules-2, .code-grid { grid-template-columns: 1fr; }
       .nav-links { display: none; }
+    }
+
+    @media (max-width: 680px) {
+      .nav-wrap, .container { padding-left: 20px; padding-right: 20px; }
+      section { padding: 56px 0; }
+      .hero { padding: 48px 0 56px; }
+      .brand-ver { display: none; }
+      .hero-meta { grid-template-columns: 1fr; }
+      .specimen-bar { flex-wrap: wrap; }
+      .specimen-file { display: none; }
+      .specimen-body { grid-template-columns: 1fr; }
+      .specimen-pane { border-right: none; border-bottom: 1px solid var(--hairline); }
+      .specimen-pane:last-child { border-bottom: none; }
+      .ledger-4, .spec-strip { grid-template-columns: 1fr; }
+      .spec-cell { border-right: none; padding-right: 0; border-bottom: 1px solid var(--hairline); padding-bottom: 18px; }
+      .spec-cell:last-child { border-bottom: none; padding-bottom: 0; }
     }
   </style>
 </head>
 <body>
   <header>
     <div class="nav-wrap">
-      <a class="brand" href="#">TelystaScribe</a>
-      <nav class="nav-links">
+      <a class="brand" href="#">
+        <span>TelystaScribe</span>
+        <span class="brand-ver">v0.3.0</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
         <a href="#workflow" data-i18n="navWorkflow">Workflow</a>
         <a href="#studio" data-i18n="navStudio">EPUB Studio</a>
         <a href="#ai" data-i18n="navAi">AI Assistant</a>
@@ -386,8 +859,16 @@
         <a href="#quickstart" data-i18n="navStart">Quick Start</a>
       </nav>
       <div class="nav-actions">
-        <button id="langToggle" class="lang-btn" type="button">简体中文</button>
-        <a class="btn btn-primary btn-sm" href="https://github.com/weiserTelysta/TelystaScribe" target="_blank" rel="noopener">GitHub</a>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button class="lang-opt" type="button" data-lang-choice="zh" aria-pressed="false">中</button>
+          <button class="lang-opt" type="button" data-lang-choice="en" aria-pressed="true">EN</button>
+        </div>
+        <a class="nav-github" href="https://github.com/weiserTelysta/TelystaScribe" target="_blank" rel="noopener">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
       </div>
     </div>
   </header>
@@ -397,62 +878,65 @@
     <section class="hero">
       <div class="container hero-grid">
         <div>
-          <span class="eyebrow" data-i18n="heroBadge">v0.3.0 · Rust + Tauri v2 + React</span>
-          <h1 data-i18n="heroTitle">Historical Book OCR Proofreading &amp; Professional EPUB 3 Studio</h1>
+          <div class="hero-stack">
+            <span class="hero-stack-dot" aria-hidden="true"></span>
+            <span data-i18n="heroBadge">v0.3.0 · Rust · Tauri v2 · React</span>
+          </div>
+          <h1 data-i18n-html="heroTitle">Historical Book OCR Proofreading &amp; EPUB 3 Studio</h1>
           <p class="lead" data-i18n="heroLead">
             Turn scanned historical literature—or standalone Markdown and EPUB files—into publication-grade horizontal and vertical CJK EPUB 3 books with crash-safe OCR, human-in-the-loop AI proofreading, and live visual typesetting.
           </p>
           <div class="hero-cta">
-            <a class="btn btn-primary" href="https://github.com/weiserTelysta/TelystaScribe/releases" target="_blank" rel="noopener" data-i18n="ctaReleases">Download / Releases</a>
-            <a class="btn btn-secondary" href="#quickstart" data-i18n="ctaStart">Local Quick Start</a>
-            <a class="btn btn-secondary" href="https://github.com/weiserTelysta/TelystaScribe" target="_blank" rel="noopener" data-i18n="ctaRepo">Source Code</a>
+            <a class="btn btn-primary" href="https://github.com/weiserTelysta/TelystaScribe/releases" target="_blank" rel="noopener" data-i18n="ctaReleases">Download Releases</a>
+            <a class="btn btn-outline" href="#quickstart" data-i18n="ctaStart">Local Quick Start</a>
+            <a class="btn btn-text" href="https://github.com/weiserTelysta/TelystaScribe" target="_blank" rel="noopener" data-i18n="ctaRepo">Source Code →</a>
           </div>
           <div class="hero-meta">
-            <span data-i18n="meta1">Dual-mode: OCR + Standalone EPUB</span>
+            <span data-i18n="meta1">OCR + Standalone EPUB</span>
             <span data-i18n="meta2">Zero silent AI overwrites</span>
             <span data-i18n="meta3">OS Keyring credentials</span>
             <span data-i18n="meta4">MIT Licensed</span>
           </div>
         </div>
 
-        <!-- Interactive Preview Card -->
-        <div class="mockup" aria-label="Workspace Preview">
-          <div class="mock-bar">
-            <div class="dots"><i></i><i></i><i></i></div>
-            <div class="mock-tabs">
+        <!-- Interactive Proofreader Specimen -->
+        <div class="specimen" aria-label="Workspace Preview">
+          <div class="specimen-bar">
+            <span class="specimen-file">folio-01.xhtml</span>
+            <div class="specimen-tabs" role="group" aria-label="Reading direction">
               <button class="mock-tab active" type="button" data-mode="horizontal" data-i18n="mockH">Horizontal LTR</button>
-              <button class="mock-tab" type="button" data-mode="vertical" data-i18n="mockV">Vertical CJK RTL</button>
+              <button class="mock-tab" type="button" data-mode="vertical" data-i18n="mockV">Vertical RTL</button>
             </div>
-            <span style="color:var(--accent);font-weight:600;" data-i18n="mockAiPill">AI Assistant (2)</span>
+            <span class="specimen-status" id="mockStatus" data-i18n="mockAiPill">AI Review (2)</span>
           </div>
-          <div class="mock-body">
-            <div class="mock-pane">
-              <div class="mock-label" data-i18n="mockScan">Scanned Source</div>
-              <div class="mock-scan">
-                <div style="font-weight:700;margin-bottom:6px;">卷一 · 史料考辨</div>
-                <div>大中十一年丁丑，唐宣宗詔修實錄。<sup style="font-size:0.7em;">[1]</sup> 繁注誤刊，亟宜校定。</div>
+          <div class="specimen-body">
+            <div class="specimen-pane">
+              <div class="pane-label" data-i18n="mockScan">Scanned Source</div>
+              <div class="scan-leaf" lang="zh-Hant">
+                <div class="scan-title">卷一 · 史料考辨</div>
+                <div>大中十一年丁丑，唐宣宗詔修實錄。<sup style="font-size:0.72em;">[1]</sup> 繁注誤刊，亟宜校定。</div>
               </div>
             </div>
-            <div class="mock-pane">
-              <div class="mock-label" data-i18n="mockPreview">Live EPUB Preview</div>
-              <div id="mockReader" class="mock-reader">
-                <div style="font-weight:700;margin-bottom:6px;">卷一 · 史料考辨</div>
-                <div>大中十一年丁丑，唐宣宗詔修實錄。<sup>1</sup> <mark>繁注</mark>誤刊，亟宜校定。</div>
+            <div class="specimen-pane">
+              <div class="pane-label" data-i18n="mockPreview">Live EPUB Preview</div>
+              <div id="mockReader" class="mock-reader" lang="zh-Hant">
+                <div class="reader-title">卷一 · 史料考辨</div>
+                <div>大中十一年丁丑，唐宣宗詔修實錄。<sup>1</sup> <mark id="mockPhrase">繁注</mark>誤刊，亟宜校定。</div>
               </div>
             </div>
-            <div class="mock-pane">
-              <div class="mock-label" data-i18n="mockDrawer">Grounded AI Diff</div>
-              <div class="mock-diff">
-                <span class="diff-old">繁注誤刊</span>
-                <span class="diff-new">集注誤刊</span>
+            <div class="specimen-pane">
+              <div class="pane-label" data-i18n="mockDrawer">Grounded AI Diff</div>
+              <div class="diff-card">
+                <div class="diff-line diff-old"><span class="diff-sign">−</span><s>繁注誤刊</s></div>
+                <div class="diff-line diff-new"><span class="diff-sign">+</span><span>集注誤刊</span></div>
                 <div class="diff-foot">
-                  <span data-i18n="mockReason">OCR char confusion</span>
-                  <span class="pill-ok" data-i18n="mockAccept">Accept</span>
+                  <span class="diff-reason" data-i18n="mockReason">OCR char confusion</span>
+                  <button id="mockAcceptBtn" class="diff-action" type="button" data-i18n="mockAccept">Accept</button>
                 </div>
               </div>
-              <div class="mock-diff" style="background:var(--gold-soft);border-color:#e4cfa0;">
-                <div style="color:var(--gold);font-weight:600;margin-bottom:3px;" data-i18n="mockVisTitle">AI Vision Request</div>
-                <div style="color:#6a4c1b;font-size:0.71rem;" data-i18n="mockVisDesc">Requests scan verification only when text is illegible.</div>
+              <div class="vision-note">
+                <div class="vision-note-title" data-i18n="mockVisTitle">On-Demand Vision</div>
+                <div class="vision-note-desc" data-i18n="mockVisDesc">Requests scan verification only when text is illegible.</div>
               </div>
             </div>
           </div>
@@ -464,31 +948,31 @@
     <section id="workflow">
       <div class="container">
         <div class="section-head">
-          <span class="eyebrow" data-i18n="wfEyebrow">End-to-End Pipeline</span>
+          <div class="kicker" data-i18n="wfEyebrow">01 · End-to-End Pipeline</div>
           <h2 data-i18n="wfTitle">One Workbench for Both Scanned Books &amp; Standalone EPUB Authoring</h2>
           <p class="muted" data-i18n="wfDesc">
             Designed specifically for complex historical texts—multi-level chapters, scholarly footnotes, chronology tables, mixed classical/modern prose, and CJK horizontal/vertical typography—while remaining equally capable as an independent EPUB 3 studio.
           </p>
         </div>
 
-        <div class="grid-4">
-          <div class="card">
-            <span class="step-num">01</span>
+        <div class="ledger-4">
+          <div class="ledger-item">
+            <span class="ledger-num">I.</span>
             <h3 data-i18n="s1Title">Selectable Crash-Safe OCR</h3>
             <p data-i18n="s1Body">Choose PaddleOCR-VL-1.8 (layout analysis, figures, chunked resume) or any configured multimodal AI Vision model. Persistent receipt tracking prevents duplicate submissions.</p>
           </div>
-          <div class="card">
-            <span class="step-num">02</span>
+          <div class="ledger-item">
+            <span class="ledger-num">II.</span>
             <h3 data-i18n="s2Title">Side-by-Side Proofreading</h3>
             <p data-i18n="s2Body">Collapsible scan pane with click-to-zoom fullscreen lightbox, instant O(1) page switching, live reader preview, global search/replace, and one-click OCR hygiene tools.</p>
           </div>
-          <div class="card">
-            <span class="step-num">03</span>
+          <div class="ledger-item">
+            <span class="ledger-num">III.</span>
             <h3 data-i18n="s3Title">Unified AI Assistant</h3>
             <p data-i18n="s3Body">Non-blocking right drawer consolidates single-page, whole-book, and structure review. Text-first workflow escalates to page images only when AI explicitly requests visual verification.</p>
           </div>
-          <div class="card">
-            <span class="step-num">04</span>
+          <div class="ledger-item">
+            <span class="ledger-num">IV.</span>
             <h3 data-i18n="s4Title">EPUB 3 Studio &amp; Publishing</h3>
             <p data-i18n="s4Body">Direct inline block editing, multi-select batch formatting, chapter split/merge, preflight validation, custom CSS, Sigil/Calibre handoff, and atomic verified archive publishing.</p>
           </div>
@@ -500,42 +984,42 @@
     <section id="studio" class="surface-alt">
       <div class="container">
         <div class="section-head">
-          <span class="eyebrow" data-i18n="stEyebrow">Standalone-Capable EPUB 3 Studio</span>
+          <div class="kicker" data-i18n="stEyebrow">02 · EPUB 3 Studio</div>
           <h2 data-i18n="stTitle">Edit Copy &amp; Typography Together, Not in Separate Silos</h2>
           <p class="muted" data-i18n="stDesc">
             Import OCR projects, external Markdown documents, or existing EPUB 3 files—or create a blank book from scratch. Every text edit and structural adjustment compiles directly into the live reader preview.
           </p>
         </div>
 
-        <div class="grid-3">
-          <div class="card">
+        <div class="columns-3">
+          <div class="col-block">
             <h3 data-i18n="st1Title">3-Pane WYSIWYG Block Editor</h3>
             <p data-i18n="st1Body">Left TOC, metadata, cover &amp; CSS; center inline-editable blocks with split-at-cursor, multi-select merge, role tags (H1–H3, quote, verse, note, caption), alignment &amp; page breaks; right live preview with 2-way click sync.</p>
           </div>
-          <div class="card">
+          <div class="col-block">
             <h3 data-i18n="st2Title">Historical &amp; CJK Typography</h3>
             <p data-i18n="st2Body">Dedicated profiles for historical literature, classical poetry, and modern prose. Accurate cross-chapter footnote routing, clean HTML table normalization, pseudo-LaTeX unwrapping, and vertical-rl with tate-chu-yoko.</p>
           </div>
-          <div class="card">
+          <div class="col-block">
             <h3 data-i18n="st3Title">Preflight &amp; Open Handoff</h3>
             <p data-i18n="st3Body">Built-in preflight checks catch missing covers, empty chapters, broken footnotes, and uncleaned OCR artifacts. Export verified EPUB 3 + chaptered Markdown ZIP, or open directly in Sigil / Calibre.</p>
           </div>
         </div>
 
-        <div class="metrics">
-          <div class="metric">
+        <div class="spec-strip">
+          <div class="spec-cell">
             <strong>10,000+</strong>
             <span data-i18n="m1">Pages verified in offline stress export (&lt; 2s for 60 archives)</span>
           </div>
-          <div class="metric">
+          <div class="spec-cell">
             <strong>12+</strong>
             <span data-i18n="m2">Built-in AI provider presets + local Ollama / LM Studio</span>
           </div>
-          <div class="metric">
+          <div class="spec-cell">
             <strong>100%</strong>
             <span data-i18n="m3">Backward compatible with v0.2 project directories &amp; CLI</span>
           </div>
-          <div class="metric">
+          <div class="spec-cell">
             <strong>0</strong>
             <span data-i18n="m4">Silent AI overwrites — every edit is grounded &amp; user-confirmed</span>
           </div>
@@ -547,27 +1031,27 @@
     <section id="ai">
       <div class="container">
         <div class="section-head">
-          <span class="eyebrow" data-i18n="aiEyebrow">Human-in-the-Loop AI</span>
+          <div class="kicker" data-i18n="aiEyebrow">03 · Human-in-the-Loop AI</div>
           <h2 data-i18n="aiTitle">Smart, Grounded, and Strictly Under Your Control</h2>
           <p class="muted" data-i18n="aiDesc">
             AI assistance is designed for philological rigor: never silently rewriting your text, never wasting vision tokens on clean pages, and never leaking API keys into project files.
           </p>
         </div>
 
-        <div class="grid-2">
-          <div class="card">
+        <div class="rules-2">
+          <div class="rule-item">
             <h3 data-i18n="ai1Title">Text-First, On-Demand Vision Escalation</h3>
             <p data-i18n="ai1Body">Proofreading sends text first for fast typo and formatting repair. Only when the model detects illegible text or garbled tables and returns a structured vision request does TelystaScribe attach the scanned page image (or flag the page for manual scan inspection if you only use a text model).</p>
           </div>
-          <div class="card">
+          <div class="rule-item">
             <h3 data-i18n="ai2Title">Click-to-Locate &amp; Keyboard Review</h3>
             <p data-i18n="ai2Body">Every AI suggestion must match a unique anchor in your page text. Click any suggestion card to jump to that page, spotlight the exact passage while dimming surrounding text, and step through reviews rapidly with ↑/↓, Enter (accept), and Delete (dismiss).</p>
           </div>
-          <div class="card">
+          <div class="rule-item">
             <h3 data-i18n="ai3Title">Multi-Protocol &amp; Zero-Friction Setup</h3>
             <p data-i18n="ai3Body">Supports OpenAI-compatible APIs (DeepSeek, OpenAI, OpenRouter, Qwen, Zhipu, Moonshot, SiliconFlow, Groq, Ollama, LM Studio), Anthropic Claude, and Google Gemini. Add one provider and save your key to start immediately—with optional per-role overrides.</p>
           </div>
-          <div class="card">
+          <div class="rule-item">
             <h3 data-i18n="ai4Title">OS Keyring Credential Security</h3>
             <p data-i18n="ai4Body">PaddleOCR and AI provider API keys are stored exclusively in macOS Keychain or Windows Credential Manager (with optional environment variable fallback). No secrets are ever written to JSON configs, projects, or logs.</p>
           </div>
@@ -579,16 +1063,17 @@
     <section id="architecture" class="surface-alt">
       <div class="container">
         <div class="section-head">
-          <span class="eyebrow" data-i18n="arEyebrow">Engineering Architecture</span>
+          <div class="kicker" data-i18n="arEyebrow">04 · Engineering Architecture</div>
           <h2 data-i18n="arTitle">Shared Rust Core, Thin Desktop Shell, Clean Boundaries</h2>
           <p class="muted" data-i18n="arDesc">
             All OCR scheduling, reading heuristics, Book IR, EPUB 3 compilation, atomic persistence, and AI protocol adapters live in a pure Rust library shared by both the CLI and the Tauri v2 desktop app.
           </p>
         </div>
 
-        <div class="arch">
-          <div class="arch-box">
-            <h3 data-i18n="ar1Title">Core Rust Library (src/)</h3>
+        <div class="arch-grid">
+          <div class="arch-col">
+            <span class="arch-path">src/</span>
+            <h3 data-i18n="ar1Title">Core Rust Library</h3>
             <ul>
               <li data-i18n="ar1a">Atomic file writes (temp + fsync + persist) &amp; advisory locks</li>
               <li data-i18n="ar1b">Book IR, EPUB 3 / Markdown compilers &amp; round-trip validation</li>
@@ -596,8 +1081,9 @@
               <li data-i18n="ar1d">Multi-provider AI wire adapters &amp; offline test suite</li>
             </ul>
           </div>
-          <div class="arch-box">
-            <h3 data-i18n="ar2Title">Tauri v2 Backend (src-tauri/)</h3>
+          <div class="arch-col">
+            <span class="arch-path">src-tauri/</span>
+            <h3 data-i18n="ar2Title">Tauri v2 Backend</h3>
             <ul>
               <li data-i18n="ar2a">Async spawn_blocking IPC commands (zero main-thread jank)</li>
               <li data-i18n="ar2b">Latest-request-wins PDFium render worker for instant flipping</li>
@@ -605,8 +1091,9 @@
               <li data-i18n="ar2d">GitHub Releases auto-updater with Minisign verification</li>
             </ul>
           </div>
-          <div class="arch-box">
-            <h3 data-i18n="ar3Title">React + TypeScript UI (web/)</h3>
+          <div class="arch-col">
+            <span class="arch-path">web/</span>
+            <h3 data-i18n="ar3Title">React + TypeScript UI</h3>
             <ul>
               <li data-i18n="ar3a">Persistent mounted stages for 0ms tab switching</li>
               <li data-i18n="ar3b">3-pane EPUB Studio + collapsible scan lightbox</li>
@@ -622,18 +1109,18 @@
     <section id="quickstart">
       <div class="container">
         <div class="section-head">
-          <span class="eyebrow" data-i18n="qsEyebrow">Quick Start</span>
+          <div class="kicker" data-i18n="qsEyebrow">05 · Quick Start</div>
           <h2 data-i18n="qsTitle">Run Desktop App or Headless CLI Locally</h2>
           <p class="muted" data-i18n="qsDesc">
             Requires Rust (cargo) and Node.js 20+. PDFium runtime is downloaded automatically via the setup script for scanned PDF rendering.
           </p>
         </div>
 
-        <div class="grid-2">
+        <div class="code-grid">
           <div class="code-card">
             <div class="code-head">
               <span data-i18n="qsDesktop">Desktop App (Tauri v2 Dev Mode)</span>
-              <button class="copy-btn" type="button" data-copy="git clone https://github.com/weiserTelysta/TelystaScribe.git&#10;cd TelystaScribe&#10;sh scripts/dev.sh">Copy</button>
+              <button class="copy-btn" type="button" data-i18n="copyBtn" data-copy="git clone https://github.com/weiserTelysta/TelystaScribe.git&#10;cd TelystaScribe&#10;sh scripts/dev.sh">Copy</button>
             </div>
             <pre><code>git clone https://github.com/weiserTelysta/TelystaScribe.git
 cd TelystaScribe
@@ -643,7 +1130,7 @@ sh scripts/dev.sh</code></pre>
           <div class="code-card">
             <div class="code-head">
               <span data-i18n="qsCli">Core CLI &amp; Offline Verification</span>
-              <button class="copy-btn" type="button" data-copy="cargo test --offline&#10;cargo run -- open /path/to/book.pdf&#10;cargo run -- export-epub /path/to/project out.epub --vertical">Copy</button>
+              <button class="copy-btn" type="button" data-i18n="copyBtn" data-copy="cargo test --offline&#10;cargo run -- open /path/to/book.pdf&#10;cargo run -- export-epub /path/to/project out.epub --vertical">Copy</button>
             </div>
             <pre><code>cargo test --offline
 cargo run -- open /path/to/book.pdf
@@ -657,7 +1144,7 @@ cargo run -- export-epub /path/to/project out.epub --vertical</code></pre>
   <footer>
     <div class="container foot-wrap">
       <div>
-        <strong>TelystaScribe</strong> · <span data-i18n="footNote">Open-source historical OCR &amp; EPUB 3 publishing workbench (MIT License).</span>
+        <span class="foot-brand">TelystaScribe</span> · <span data-i18n="footNote">Open-source historical OCR &amp; EPUB 3 publishing workbench (MIT License).</span>
       </div>
       <div class="foot-links">
         <a href="https://github.com/weiserTelysta/TelystaScribe" target="_blank" rel="noopener">GitHub</a>
@@ -671,33 +1158,35 @@ cargo run -- export-epub /path/to/project out.epub --vertical</code></pre>
   <script>
     const I18N = {
       en: {
-        toggle: "简体中文",
+        pageTitle: "TelystaScribe — Historical Book OCR Proofreading & EPUB 3 Studio",
         navWorkflow: "Workflow",
         navStudio: "EPUB Studio",
         navAi: "AI Assistant",
         navArch: "Architecture",
         navStart: "Quick Start",
-        heroBadge: "v0.3.0 · Rust + Tauri v2 + React",
-        heroTitle: "Historical Book OCR Proofreading & Professional EPUB 3 Studio",
+        heroBadge: "v0.3.0 · Rust · Tauri v2 · React",
+        heroTitle: "Historical Book OCR<br>Proofreading &amp; EPUB 3 Studio",
         heroLead: "Turn scanned historical literature—or standalone Markdown and EPUB files—into publication-grade horizontal and vertical CJK EPUB 3 books with crash-safe OCR, human-in-the-loop AI proofreading, and live visual typesetting.",
-        ctaReleases: "Download / Releases",
+        ctaReleases: "Download Releases",
         ctaStart: "Local Quick Start",
-        ctaRepo: "Source Code",
-        meta1: "Dual-mode: OCR + Standalone EPUB",
+        ctaRepo: "Source Code →",
+        meta1: "OCR + Standalone EPUB",
         meta2: "Zero silent AI overwrites",
         meta3: "OS Keyring credentials",
         meta4: "MIT Licensed",
         mockH: "Horizontal LTR",
-        mockV: "Vertical CJK RTL",
-        mockAiPill: "AI Assistant (2)",
+        mockV: "Vertical RTL",
+        mockAiPill: "AI Review (2)",
+        mockAiDone: "AI Review (1)",
         mockScan: "Scanned Source",
         mockPreview: "Live EPUB Preview",
         mockDrawer: "Grounded AI Diff",
         mockReason: "OCR char confusion",
         mockAccept: "Accept",
-        mockVisTitle: "AI Vision Request",
+        mockUndo: "Undo",
+        mockVisTitle: "On-Demand Vision",
         mockVisDesc: "Requests scan verification only when text is illegible.",
-        wfEyebrow: "End-to-End Pipeline",
+        wfEyebrow: "01 · End-to-End Pipeline",
         wfTitle: "One Workbench for Both Scanned Books & Standalone EPUB Authoring",
         wfDesc: "Designed specifically for complex historical texts—multi-level chapters, scholarly footnotes, chronology tables, mixed classical/modern prose, and CJK horizontal/vertical typography—while remaining equally capable as an independent EPUB 3 studio.",
         s1Title: "Selectable Crash-Safe OCR",
@@ -708,7 +1197,7 @@ cargo run -- export-epub /path/to/project out.epub --vertical</code></pre>
         s3Body: "Non-blocking right drawer consolidates single-page, whole-book, and structure review. Text-first workflow escalates to page images only when AI explicitly requests visual verification.",
         s4Title: "EPUB 3 Studio & Publishing",
         s4Body: "Direct inline block editing, multi-select batch formatting, chapter split/merge, preflight validation, custom CSS, Sigil/Calibre handoff, and atomic verified archive publishing.",
-        stEyebrow: "Standalone-Capable EPUB 3 Studio",
+        stEyebrow: "02 · EPUB 3 Studio",
         stTitle: "Edit Copy & Typography Together, Not in Separate Silos",
         stDesc: "Import OCR projects, external Markdown documents, or existing EPUB 3 files—or create a blank book from scratch. Every text edit and structural adjustment compiles directly into the live reader preview.",
         st1Title: "3-Pane WYSIWYG Block Editor",
@@ -721,7 +1210,7 @@ cargo run -- export-epub /path/to/project out.epub --vertical</code></pre>
         m2: "Built-in AI provider presets + local Ollama / LM Studio",
         m3: "Backward compatible with v0.2 project directories & CLI",
         m4: "Silent AI overwrites — every edit is grounded & user-confirmed",
-        aiEyebrow: "Human-in-the-Loop AI",
+        aiEyebrow: "03 · Human-in-the-Loop AI",
         aiTitle: "Smart, Grounded, and Strictly Under Your Control",
         aiDesc: "AI assistance is designed for philological rigor: never silently rewriting your text, never wasting vision tokens on clean pages, and never leaking API keys into project files.",
         ai1Title: "Text-First, On-Demand Vision Escalation",
@@ -732,61 +1221,65 @@ cargo run -- export-epub /path/to/project out.epub --vertical</code></pre>
         ai3Body: "Supports OpenAI-compatible APIs (DeepSeek, OpenAI, OpenRouter, Qwen, Zhipu, Moonshot, SiliconFlow, Groq, Ollama, LM Studio), Anthropic Claude, and Google Gemini. Add one provider and save your key to start immediately—with optional per-role overrides.",
         ai4Title: "OS Keyring Credential Security",
         ai4Body: "PaddleOCR and AI provider API keys are stored exclusively in macOS Keychain or Windows Credential Manager (with optional environment variable fallback). No secrets are ever written to JSON configs, projects, or logs.",
-        arEyebrow: "Engineering Architecture",
+        arEyebrow: "04 · Engineering Architecture",
         arTitle: "Shared Rust Core, Thin Desktop Shell, Clean Boundaries",
         arDesc: "All OCR scheduling, reading heuristics, Book IR, EPUB 3 compilation, atomic persistence, and AI protocol adapters live in a pure Rust library shared by both the CLI and the Tauri v2 desktop app.",
-        ar1Title: "Core Rust Library (src/)",
+        ar1Title: "Core Rust Library",
         ar1a: "Atomic file writes (temp + fsync + persist) & advisory locks",
         ar1b: "Book IR, EPUB 3 / Markdown compilers & round-trip validation",
         ar1c: "PaddleOCR-VL-1.8 receipt machine & adaptive chunk scheduler",
         ar1d: "Multi-provider AI wire adapters & offline test suite",
-        ar2Title: "Tauri v2 Backend (src-tauri/)",
+        ar2Title: "Tauri v2 Backend",
         ar2a: "Async spawn_blocking IPC commands (zero main-thread jank)",
         ar2b: "Latest-request-wins PDFium render worker for instant flipping",
         ar2c: "Background batch queue & whole-book AI worker threads",
         ar2d: "GitHub Releases auto-updater with Minisign verification",
-        ar3Title: "React + TypeScript UI (web/)",
+        ar3Title: "React + TypeScript UI",
         ar3a: "Persistent mounted stages for 0ms tab switching",
         ar3b: "3-pane EPUB Studio + collapsible scan lightbox",
         ar3c: "Unified AI Assistant drawer & floating auto-fade toasts",
         ar3d: "Bilingual English / Simplified Chinese interface",
-        qsEyebrow: "Quick Start",
+        qsEyebrow: "05 · Quick Start",
         qsTitle: "Run Desktop App or Headless CLI Locally",
         qsDesc: "Requires Rust (cargo) and Node.js 20+. PDFium runtime is downloaded automatically via the setup script for scanned PDF rendering.",
         qsDesktop: "Desktop App (Tauri v2 Dev Mode)",
         qsCli: "Core CLI & Offline Verification",
+        copyBtn: "Copy",
+        copiedBtn: "Copied",
         footNote: "Open-source historical OCR & EPUB 3 publishing workbench (MIT License).",
         footReleases: "Releases",
         footDocs: "Docs"
       },
       zh: {
-        toggle: "English",
+        pageTitle: "TelystaScribe — 历史文献 OCR 校勘与 EPUB 3 排版工作台",
         navWorkflow: "工作流",
         navStudio: "EPUB 工作台",
         navAi: "AI 助手",
         navArch: "技术架构",
         navStart: "快速开始",
-        heroBadge: "v0.3.0 · Rust + Tauri v2 + React",
-        heroTitle: "历史文献 OCR 校勘与专业级 EPUB 3 排版工作台",
+        heroBadge: "v0.3.0 · Rust · Tauri v2 · React",
+        heroTitle: "历史文献 OCR 校勘与<br>EPUB 3 专业排版工作台",
         heroLead: "将扫描版历史文献、外部 Markdown 或既有 EPUB 书稿，打造为出版级横排与竖排中文 EPUB 3 电子书。集防重复提交 OCR、人机协同 AI 校勘与实时可视化排版于一体。",
-        ctaReleases: "下载安装包 / Releases",
+        ctaReleases: "下载安装包",
         ctaStart: "本地快速启动",
-        ctaRepo: "GitHub 源码",
-        meta1: "双入口：OCR 扫描书 + 独立 EPUB 排版",
+        ctaRepo: "浏览源码 →",
+        meta1: "双模式：OCR 与独立 EPUB",
         meta2: "AI 审阅式建议，绝不静默改稿",
         meta3: "系统钥匙串加密存密钥",
         meta4: "MIT 开源协议",
         mockH: "横排 LTR",
         mockV: "竖排 RTL",
-        mockAiPill: "AI 助手 (2)",
+        mockAiPill: "AI 审阅 (2)",
+        mockAiDone: "AI 审阅 (1)",
         mockScan: "扫描原页",
         mockPreview: "实时阅读器预览",
-        mockDrawer: "原文锚点 AI 建议",
-        mockReason: "形近字 OCR 误识",
+        mockDrawer: "原文锚点建议",
+        mockReason: "形近字误识",
         mockAccept: "采纳",
-        mockVisTitle: "AI 按需看图请求",
+        mockUndo: "撤销",
+        mockVisTitle: "按需看图复核",
         mockVisDesc: "先传纯文字，仅在缺字或乱码无法确定时请求原图。",
-        wfEyebrow: "端到端出版流水线",
+        wfEyebrow: "01 · 端到端出版流水线",
         wfTitle: "一套工作台，贯通扫描书数字化与独立 EPUB 3 制作",
         wfDesc: "面向多级章节、学术脚注/尾注、年表表格、文白混排及横竖排中文的历史文献深度优化，同时可脱离 PDF 独立作为专业 EPUB 3 编辑器使用。",
         s1Title: "可选引擎与防重跑 OCR",
@@ -797,11 +1290,11 @@ cargo run -- export-epub /path/to/project out.epub --vertical</code></pre>
         s3Body: "非阻塞右侧抽屉整合单页/全文校勘与 EPUB 结构分析。先传纯文字，仅当 AI 主动返回看图请求时再附原图或标入疑页。",
         s4Title: "专业 EPUB 3 排版与发布",
         s4Body: "所见即所得的段落文本直改、多选批量排版、光标拆段/合并、出版前体检、自定义 CSS、一键移交 Sigil / Calibre，以及原子校验发布。",
-        stEyebrow: "可独立运行的 EPUB 3 工作台",
+        stEyebrow: "02 · EPUB 3 工作台",
         stTitle: "文字修改与版式排版合二为一，告别割裂流程",
         stDesc: "不仅承接 OCR 书稿，还可直接导入 Markdown、解包修改现有 EPUB 3 或从零新建书籍。每次改字与结构调整均实时编译并反映在右侧阅读器预览中。",
         st1Title: "三栏所见即所得块编辑器",
-        st1Body: "左栏管理目录、书目元数据、封面与自定义 CSS；中栏直接编辑段落正文、光标拆段、多选合并、切换语义（H1–H3/引文/诗行/注文/图注）与对齐分页；右栏支持点击双向定位预览。",
+        st1Body: "左栏管理目录、书目元数据、封面与自定义 CSS；中栏直接编辑段落正文、光标拆段、多选合并、切换语义（H1–H3 / 引文 / 诗行 / 注文 / 图注）与对齐分页；右栏支持点击双向定位预览。",
         st2Title: "历史文献与中文横竖排精修",
         st2Body: "内置历史文献、古籍诗词、现代散文三种识别预设。支持跨章脚注自动归属、不规范 HTML 表格清洗、伪 LaTeX 文本块还原以及竖排纵中横（tate-chu-yoko）。",
         st3Title: "出版前体检与开放生态",
@@ -810,7 +1303,7 @@ cargo run -- export-epub /path/to/project out.epub --vertical</code></pre>
         m2: "内置主流 AI 厂商预设 + 本地 Ollama / LM Studio",
         m3: "100% 向下兼容 v0.2 项目目录结构与 CLI 命令",
         m4: "AI 静默改稿次数——所有修改均经唯一锚点校验与人工确认",
-        aiEyebrow: "人机协同 AI 辅助",
+        aiEyebrow: "03 · 人机协同 AI 校勘",
         aiTitle: "先文字、按需看图、严格可控",
         aiDesc: "围绕文献校勘的严谨性设计：绝不静默篡改原稿，不对清晰页面浪费多模态费用，也绝不将 API Key 明文写入项目或配置。",
         ai1Title: "先传纯文字，AI 需要时再请求原图",
@@ -821,29 +1314,31 @@ cargo run -- export-epub /path/to/project out.epub --vertical</code></pre>
         ai3Body: "原生支持 OpenAI 兼容协议（DeepSeek、OpenAI、OpenRouter、通义千问、智谱、月之暗面、硅基流动、Groq、Ollama、LM Studio）、Anthropic Claude 与 Google Gemini。添加服务商并存 Key 即可开跑，也支持按任务拆分模型。",
         ai4Title: "操作系统凭据库隔离保存",
         ai4Body: "PaddleOCR 与各平台 AI API Key 分槽加密存入 macOS 钥匙串或 Windows 凭据管理器（并支持环境变量回退），绝不落盘到 JSON 配置文件或日志中。",
-        arEyebrow: "工程架构",
+        arEyebrow: "04 · 工程架构",
         arTitle: "纯 Rust 核心库驱动，桌面端与 CLI 共享同一套引擎",
         arDesc: "OCR 调度、版面解析、Book IR、EPUB 3 编译、原子持久化与多厂商 AI 协议全部收敛在无 UI 依赖的 Rust 核心库中，确保高吞吐与可离线测试。",
-        ar1Title: "Rust 核心库（src/）",
+        ar1Title: "Rust 核心库",
         ar1a: "原子写入（同目录临时文件 + fsync + 原子替换）与文件锁",
         ar1b: "Book IR、EPUB 3 / Markdown 编译器与归档回环校验",
         ar1c: "PaddleOCR-VL-1.8 防重提回执状态机与自适应并发调度",
         ar1d: "多厂商 AI 协议适配器与零网络离线单元测试",
-        ar2Title: "Tauri v2 后端（src-tauri/）",
+        ar2Title: "Tauri v2 后端",
         ar2a: "全异步 spawn_blocking IPC 命令，杜绝界面主线程卡顿",
         ar2b: "单线程最新请求优先的 PDFium 渲染器，快速翻页不排队",
         ar2c: "非阻塞后台批量队列与全书 AI 校勘工作线程",
         ar2d: "GitHub Releases + Minisign 验签远端自动更新",
-        ar3Title: "React + TypeScript 前端（web/）",
+        ar3Title: "React + TypeScript 前端",
         ar3a: "三阶段常驻挂载，切换识别 / 校对 / EPUB 零延迟",
         ar3b: "三栏可编辑 EPUB 工作台 + 可折叠原图放大镜",
         ar3c: "统一 AI 助手右侧抽屉 + 顶部浮动渐隐 Toast",
         ar3d: "内置中英文界面即时切换",
-        qsEyebrow: "快速开始",
+        qsEyebrow: "05 · 快速开始",
         qsTitle: "本地运行桌面端或无头 CLI",
         qsDesc: "需要安装 Rust (cargo) 与 Node.js 20+。扫描 PDF 渲染所需的 PDFium 运行库可通过内置脚本自动配置。",
         qsDesktop: "桌面端开发模式（Tauri v2）",
         qsCli: "核心 CLI 与离线测试",
+        copyBtn: "复制",
+        copiedBtn: "已复制",
         footNote: "开源历史文献 OCR 校勘与 EPUB 3 排版工作台（MIT 协议）。",
         footReleases: "版本发布",
         footDocs: "开发文档"
@@ -854,28 +1349,60 @@ cargo run -- export-epub /path/to/project out.epub --vertical</code></pre>
       const params = new URLSearchParams(location.search);
       const q = params.get("lang");
       if (q === "zh" || q === "en") return q;
-      const saved = localStorage.getItem("telysta-site-lang");
-      if (saved === "zh" || saved === "en") return saved;
+      try {
+        const saved = localStorage.getItem("telysta-site-lang");
+        if (saved === "zh" || saved === "en") return saved;
+      } catch {}
       return "en";
     })();
 
+    let diffApplied = false;
+
+    function syncSpecimenState() {
+      const dict = I18N[currentLang];
+      const phrase = document.getElementById("mockPhrase");
+      const btn = document.getElementById("mockAcceptBtn");
+      const status = document.getElementById("mockStatus");
+      phrase.textContent = diffApplied ? "集注" : "繁注";
+      phrase.classList.toggle("is-resolved", diffApplied);
+      btn.textContent = diffApplied ? dict.mockUndo : dict.mockAccept;
+      btn.classList.toggle("is-applied", diffApplied);
+      status.textContent = diffApplied ? dict.mockAiDone : dict.mockAiPill;
+    }
+
     function applyLang(lang) {
       currentLang = lang;
-      localStorage.setItem("telysta-site-lang", lang);
+      try { localStorage.setItem("telysta-site-lang", lang); } catch {}
       document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
       const dict = I18N[lang];
-      document.getElementById("langToggle").textContent = dict.toggle;
+      document.title = dict.pageTitle;
+      document.querySelectorAll("[data-lang-choice]").forEach((btn) => {
+        btn.setAttribute("aria-pressed", String(btn.getAttribute("data-lang-choice") === lang));
+      });
       document.querySelectorAll("[data-i18n]").forEach((el) => {
         const key = el.getAttribute("data-i18n");
         if (dict[key]) el.textContent = dict[key];
       });
+      document.querySelectorAll("[data-i18n-html]").forEach((el) => {
+        const key = el.getAttribute("data-i18n-html");
+        if (dict[key]) el.innerHTML = dict[key];
+      });
+      syncSpecimenState();
     }
 
-    document.getElementById("langToggle").addEventListener("click", () => {
-      applyLang(currentLang === "en" ? "zh" : "en");
+    document.querySelectorAll("[data-lang-choice]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const next = btn.getAttribute("data-lang-choice");
+        if (next === "zh" || next === "en") applyLang(next);
+      });
     });
 
-    // Interactive horizontal/vertical toggle in Hero mockup
+    document.getElementById("mockAcceptBtn").addEventListener("click", () => {
+      diffApplied = !diffApplied;
+      syncSpecimenState();
+    });
+
+    // Interactive horizontal/vertical toggle in Hero specimen
     document.querySelectorAll(".mock-tab").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".mock-tab").forEach((b) => b.classList.remove("active"));
@@ -895,9 +1422,8 @@ cargo run -- export-epub /path/to/project out.epub --vertical</code></pre>
         const text = btn.getAttribute("data-copy") || "";
         try {
           await navigator.clipboard.writeText(text);
-          const orig = btn.textContent;
-          btn.textContent = currentLang === "zh" ? "已复制" : "Copied";
-          setTimeout(() => { btn.textContent = orig; }, 1600);
+          btn.textContent = I18N[currentLang].copiedBtn;
+          setTimeout(() => { btn.textContent = I18N[currentLang].copyBtn; }, 1600);
         } catch {}
       });
     });
