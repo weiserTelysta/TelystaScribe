@@ -81,18 +81,43 @@ jobs:
             echo 'args=--target ${{ matrix.rust_target }}' >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Configure Optional Signing Env
+        shell: bash
+        env:
+          _TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          _TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          _APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          _APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          _APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          _APPLE_ID: ${{ secrets.APPLE_ID }}
+          _APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          _APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          PY_BIN="$(command -v python3 || command -v python)"
+          "$PY_BIN" - <<'PY'
+          import os, uuid
+          keys = [
+              "TAURI_SIGNING_PRIVATE_KEY",
+              "TAURI_SIGNING_PRIVATE_KEY_PASSWORD",
+              "APPLE_CERTIFICATE",
+              "APPLE_CERTIFICATE_PASSWORD",
+              "APPLE_SIGNING_IDENTITY",
+              "APPLE_ID",
+              "APPLE_PASSWORD",
+              "APPLE_TEAM_ID",
+          ]
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
+              for k in keys:
+                  val = os.environ.get("_" + k, "")
+                  if val.strip():
+                      delim = f"EOF_{uuid.uuid4().hex}"
+                      fh.write(f"{k}<<{delim}\n{val}\n{delim}\n")
+          PY
+
       - name: Build & Publish GitHub Release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           projectPath: .
           tauriScript: tauri
