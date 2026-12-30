@@ -1,331 +1,631 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>TelystaScribe · OCR Proofreading &amp; EPUB Editor for Chinese Books</title>
-  <meta name="description" content="Check OCR against each scan, then read the text as chapters. Preserve verse and notes, preview horizontal or vertical Chinese, and export EPUB 3 or Markdown. Already have an ebook? Open it directly.">
-  <link rel="canonical" href="https://weisertelysta.github.io/TelystaScribe/">
-  <link rel="alternate" hreflang="en" href="https://weisertelysta.github.io/TelystaScribe/">
-  <link rel="alternate" hreflang="zh-CN" href="https://weisertelysta.github.io/TelystaScribe/zh/">
-  <link rel="alternate" hreflang="x-default" href="https://weisertelysta.github.io/TelystaScribe/">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="TelystaScribe">
-  <meta property="og:url" content="https://weisertelysta.github.io/TelystaScribe/">
-  <meta property="og:locale" content="en_US">
-  <meta property="og:title" content="TelystaScribe · OCR Proofreading &amp; EPUB Editor for Chinese Books">
-  <meta property="og:description" content="Check OCR against each scan, then read the text as chapters. Preserve verse and notes, preview horizontal or vertical Chinese, and export EPUB 3 or Markdown. Already have an ebook? Open it directly.">
-  <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="TelystaScribe · OCR Proofreading &amp; EPUB Editor for Chinese Books">
-  <meta name="twitter:description" content="Check OCR against each scan, then read the text as chapters. Preserve verse and notes, preview horizontal or vertical Chinese, and export EPUB 3 or Markdown. Already have an ebook? Open it directly.">
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"TelystaScribe","url":"https://weisertelysta.github.io/TelystaScribe/","inLanguage":"en","applicationCategory":"ProductivityApplication","operatingSystem":"macOS, Windows","description":"Check OCR against each scan, then read the text as chapters. Preserve verse and notes, preview horizontal or vertical Chinese, and export EPUB 3 or Markdown. Already have an ebook? Open it directly.","downloadUrl":"https://github.com/weiserTelysta/TelystaScribe/releases","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Serif+SC:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;1,8..60,400&display=swap"
-    rel="stylesheet"
-  />
-  <link rel="stylesheet" href="./site.css">
-</head>
-<body>
-  <header>
-    <div class="nav-wrap">
-      <a class="brand" href="#">
-        <span>TelystaScribe</span>
-        <span class="brand-ver">EPUB 3</span>
-      </a>
-      <nav class="nav-links" aria-label="Primary">
-        <a href="#workflow">Workflow</a>
-        <a href="#studio">EPUB Studio</a>
-        <a href="#ai">AI Assistant</a>
-        <a href="#architecture">Architecture</a>
-        <a href="#quickstart">Quick Start</a>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>
+      Chinese PDF OCR Proofreading &amp; EPUB Editor | TelystaScribe
+    </title>
+    <meta
+      name="description"
+      content="Proofread Chinese OCR against scanned PDFs. Check verse and footnotes, preview vertical or horizontal text, and export EPUB 3 or Markdown on macOS and Windows."
+    />
+    <link
+      rel="canonical"
+      href="https://weisertelysta.github.io/TelystaScribe/"
+    />
+    <link
+      rel="alternate"
+      hreflang="en"
+      href="https://weisertelysta.github.io/TelystaScribe/"
+    />
+    <link
+      rel="alternate"
+      hreflang="zh-CN"
+      href="https://weisertelysta.github.io/TelystaScribe/zh/"
+    />
+    <link
+      rel="alternate"
+      hreflang="x-default"
+      href="https://weisertelysta.github.io/TelystaScribe/"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="TelystaScribe" />
+    <meta
+      property="og:url"
+      content="https://weisertelysta.github.io/TelystaScribe/"
+    />
+    <meta property="og:locale" content="en_US" />
+    <meta
+      property="og:title"
+      content="Chinese PDF OCR Proofreading &amp; EPUB Editor | TelystaScribe"
+    />
+    <meta
+      property="og:description"
+      content="Proofread Chinese OCR against scanned PDFs. Check verse and footnotes, preview vertical or horizontal text, and export EPUB 3 or Markdown on macOS and Windows."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta
+      name="twitter:title"
+      content="Chinese PDF OCR Proofreading &amp; EPUB Editor | TelystaScribe"
+    />
+    <meta
+      name="twitter:description"
+      content="Proofread Chinese OCR against scanned PDFs. Check verse and footnotes, preview vertical or horizontal text, and export EPUB 3 or Markdown on macOS and Windows."
+    />
+
+    <meta name="robots" content="index,follow,max-image-preview:large" />
+    <meta property="og:locale:alternate" content="zh_CN" />
+    <meta
+      property="og:image"
+      content="https://weisertelysta.github.io/TelystaScribe/share-en.png"
+    />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Proofreading a scanned Chinese poem in TelystaScribe"
+    />
+    <meta
+      name="twitter:image"
+      content="https://weisertelysta.github.io/TelystaScribe/share-en.png"
+    />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "TelystaScribe",
+        "url": "https://weisertelysta.github.io/TelystaScribe/",
+        "inLanguage": "en",
+        "image": "https://weisertelysta.github.io/TelystaScribe/share-en.png",
+        "applicationCategory": "ProductivityApplication",
+        "operatingSystem": "macOS, Windows",
+        "description": "Proofread Chinese OCR against scanned PDFs. Check verse and footnotes, preview vertical or horizontal text, and export EPUB 3 or Markdown on macOS and Windows.",
+        "downloadUrl": "https://github.com/weiserTelysta/TelystaScribe/releases/latest",
+        "offers": { "@type": "Offer", "price": 0, "priceCurrency": "USD" }
+      }
+    </script>
+    <link rel="icon" href="./book.svg" />
+    <link rel="stylesheet" href="./site.css" />
+  </head>
+  <body id="top">
+    <header>
+      <a class="brand" href="#top"
+        ><img alt="" src="./book.svg" width="34" height="34" />TelystaScribe</a
+      >
+      <nav>
+        <a href="#workflow">Demo</a><a href="#studio">Workflow</a
+        ><a href="#faq">FAQ</a>
       </nav>
-      <div class="nav-actions">
-        <div class="lang-switch" role="group" aria-label="Language">
-          <a class="lang-opt" lang="zh-CN" href="./zh/" >中文</a>
-          <a class="lang-opt" lang="en" href="./" aria-current="page">EN</a>
-        </div>
-        <a class="nav-github" href="https://github.com/weiserTelysta/TelystaScribe" target="_blank" rel="noopener">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+      <div class="tools">
+        <a class="lang-opt" lang="zh-CN" href="./zh/"
+          ><svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            class="lucide lucide-earth"
+            aria-hidden="true"
+          >
+            <path d="M21.54 15H17a2 2 0 0 0-2 2v4.54"></path>
+            <path
+              d="M7 3.34V5a3 3 0 0 0 3 3a2 2 0 0 1 2 2c0 1.1.9 2 2 2a2 2 0 0 0 2-2c0-1.1.9-2 2-2h3.17"
+            ></path>
+            <path
+              d="M11 21.95V18a2 2 0 0 0-2-2a2 2 0 0 1-2-2v-1a2 2 0 0 0-2-2H2.05"
+            ></path>
+            <circle cx="12" cy="12" r="10"></circle></svg
+          >中文</a
+        ><a
+          class="repo"
+          aria-label="GitHub"
+          href="https://github.com/weiserTelysta/TelystaScribe"
+          ><svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            class="lucide lucide-github"
+            aria-hidden="true"
+          >
+            <path
+              d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"
+            ></path>
+            <path d="M9 18c-4.51 2-5-2-7-2"></path>
           </svg>
-          <span>GitHub</span>
-        </a>
+          GitHub
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            class="lucide lucide-arrow-up-right"
+            aria-hidden="true"
+          >
+            <path d="M7 7h10v10"></path>
+            <path d="M7 17 17 7"></path></svg
+        ></a>
       </div>
-    </div>
-  </header>
-
-  <main>
-    <!-- HERO -->
-    <section class="hero">
-      <div class="container hero-grid">
-        <div>
-          <div class="hero-stack">
-            <span class="hero-stack-dot" aria-hidden="true"></span>
-            <span>Desktop · macOS &amp; Windows</span>
-          </div>
-          <h1>From scanned pages<br>to readable ebooks</h1>
-          <p class="lead">Check OCR against each scan, then read the text as chapters. Preserve verse and notes, preview horizontal or vertical Chinese, and export EPUB 3 or Markdown. Already have an ebook? Open it directly.</p>
-          <div class="hero-cta">
-            <a class="btn btn-primary" href="https://github.com/weiserTelysta/TelystaScribe/releases" target="_blank" rel="noopener">Download desktop app</a>
-            <a class="btn btn-outline" href="#quickstart">Local Quick Start</a>
-            <a class="btn btn-text" href="https://github.com/weiserTelysta/TelystaScribe" target="_blank" rel="noopener">Source Code →</a>
-          </div>
-          <div class="hero-meta">
-            <span>OCR + Standalone EPUB</span>
-            <span>Zero silent AI overwrites</span>
-            <span>OS Keyring credentials</span>
-            <span>MIT Licensed</span>
+    </header>
+    <main>
+      <section class="hero">
+        <div class="land"></div>
+        <div class="pitch">
+          <a
+            href="https://github.com/weiserTelysta/TelystaScribe/releases/latest"
+            class="tag"
+            ><i></i>Open-source desktop app <span>·</span> macOS & Windows
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              class="lucide lucide-chevron-right"
+              aria-hidden="true"
+            >
+              <path d="m9 18 6-6-6-6"></path></svg
+          ></a>
+          <h1>From scans to <em>ebooks</em></h1>
+          <p>
+            Proofread Chinese OCR beside the scan. Keep verse and notes intact
+            in horizontal or vertical EPUBs.
+          </p>
+          <div class="actions">
+            <a
+              class="primary"
+              href="https://github.com/weiserTelysta/TelystaScribe/releases/latest"
+              ><svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                class="lucide lucide-download"
+                aria-hidden="true"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" x2="12" y1="15" y2="3"></line></svg
+              >Download app</a
+            ><a class="secondary" href="#workflow"
+              ><svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                class="lucide lucide-circle-play"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="10"></circle>
+                <polygon points="10 8 16 12 10 16 10 8"></polygon></svg
+              >Try proofreading</a
+            >
           </div>
         </div>
-
-        <!-- Interactive Proofreader Specimen -->
-        <div class="specimen" aria-label="Workspace Preview">
-          <div class="specimen-bar">
-            <span class="specimen-file">folio-01.xhtml</span>
-            <div class="specimen-tabs" role="group" aria-label="Reading direction">
-              <button class="mock-tab active" type="button" data-mode="horizontal">Horizontal LTR</button>
-              <button class="mock-tab" type="button" data-mode="vertical">Vertical RTL</button>
-            </div>
-            <span class="specimen-status" id="mockStatus">AI Review (2)</span>
+        <div class="window" id="workflow">
+          <div class="bar">
+            <span class="dots"><i></i><i></i><i></i></span
+            ><b
+              ><svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                class="lucide lucide-book-open"
+                aria-hidden="true"
+              >
+                <path d="M12 7v14"></path>
+                <path
+                  d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"
+                ></path></svg
+              >Selected Poems · Li Shangyin</b
+            ><small>Interactive demo</small>
           </div>
-          <div class="specimen-body">
-            <div class="specimen-pane">
-              <div class="pane-label">Scanned Source</div>
-              <div class="scan-leaf" lang="zh-Hant">
-                <div class="scan-title">卷一 · 史料考辨</div>
-                <div>大中十一年丁丑，唐宣宗詔修實錄。<sup style="font-size:0.72em;">[1]</sup> 繁注誤刊，亟宜校定。</div>
+          <div class="panes">
+            <div class="source">
+              <div class="sub">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  class="lucide lucide-scan-line"
+                  aria-hidden="true"
+                >
+                  <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
+                  <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
+                  <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
+                  <path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
+                  <path d="M7 12h10"></path></svg
+                >Scanned page<button id="replay">
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    class="lucide lucide-rotate-ccw"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"
+                    ></path>
+                    <path d="M3 3v5h5"></path></svg
+                  >Replay OCR
+                </button>
+              </div>
+              <div class="bed">
+                <div
+                  class="leaf"
+                  role="img"
+                  aria-label="錦瑟 · 李商隱"
+                  lang="zh-Hant"
+                >
+                  <div class="printing">
+                    <strong>錦瑟</strong><span>唐　李商隱</span
+                    ><span>錦瑟無端五十<mark>弦</mark></span
+                    ><span>一弦一柱思華年</span><span>莊生曉夢迷蝴蝶</span
+                    ><span>望帝春心託杜鵑</span><span>滄海月明珠有淚</span
+                    ><span>藍田日暖玉生煙</span><span>此情可待成追憶</span
+                    ><span>只是當時已惘然</span><b>詩集</b>
+                  </div>
+                </div>
+                <div class="beam"></div>
               </div>
             </div>
-            <div class="specimen-pane">
-              <div class="pane-label">Live EPUB Preview</div>
-              <div id="mockReader" class="mock-reader" lang="zh-Hant">
-                <div class="reader-title">卷一 · 史料考辨</div>
-                <div>大中十一年丁丑，唐宣宗詔修實錄。<sup>1</sup> <mark id="mockPhrase">繁注</mark>誤刊，亟宜校定。</div>
-              </div>
-            </div>
-            <div class="specimen-pane">
-              <div class="pane-label">Grounded AI Diff</div>
-              <div class="diff-card">
-                <div class="diff-line diff-old"><span class="diff-sign">−</span><s>繁注誤刊</s></div>
-                <div class="diff-line diff-new"><span class="diff-sign">+</span><span>集注誤刊</span></div>
-                <div class="diff-foot">
-                  <span class="diff-reason">OCR char confusion</span>
-                  <button id="mockAcceptBtn" class="diff-action" type="button">Accept</button>
+            <div class="proof" id="mockReader">
+              <div class="sub">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  class="lucide lucide-file-pen-line"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="m18 5-2.414-2.414A2 2 0 0 0 14.172 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2"
+                  ></path>
+                  <path
+                    d="M21.378 12.626a1 1 0 0 0-3.004-3.004l-4.01 4.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"
+                  ></path>
+                  <path d="M8 18h1"></path></svg
+                >Transcript
+                <div class="switch">
+                  <button aria-pressed="true" data-dir="h">Horizontal</button
+                  ><button aria-pressed="false" data-dir="v">Vertical</button>
                 </div>
               </div>
-              <div class="vision-note">
-                <div class="vision-note-title">On-Demand Vision</div>
-                <div class="vision-note-desc">Requests scan verification only when text is illegible.</div>
+              <div class="reading" lang="zh-Hant">
+                <div class="poem">
+                  <strong>錦瑟</strong><small>唐 · 李商隱</small>
+                  <div style="--n: 0">
+                    錦瑟無端五十<del>絃</del><ins>弦</ins>，一弦一柱思華年。
+                  </div>
+                  <div style="--n: 1">莊生曉夢迷蝴蝶，望帝春心託杜鵑。</div>
+                  <div style="--n: 2">滄海月明珠有淚，藍田日暖玉生煙。</div>
+                  <div style="--n: 3">此情可待成追憶，只是當時已惘然。</div>
+                </div>
+              </div>
+              <div class="decision" id="ai">
+                <span aria-live="polite">Scan reads <b>弦</b></span
+                ><button id="keep">Keep</button
+                ><button id="accept">
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    class="lucide lucide-check"
+                    aria-hidden="true"
+                  >
+                    <path d="M20 6 9 17l-5-5"></path></svg
+                  >Accept</button
+                ><button id="undo" hidden>
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    class="lucide lucide-undo2"
+                    aria-hidden="true"
+                  >
+                    <path d="M9 14 4 9l5-5"></path>
+                    <path
+                      d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"
+                    ></path></svg
+                  >Undo
+                </button>
               </div>
             </div>
           </div>
         </div>
-      </div>
-    </section>
-
-    <!-- DUAL MODE + WORKFLOW -->
-    <section id="workflow">
-      <div class="container">
-        <div class="section-head">
-          <div class="kicker">01 · End-to-End Pipeline</div>
-          <h2>Proofread by page. Publish by chapter.</h2>
-          <p class="muted">Start with a few pages that include a paragraph break, a footnote and a chapter heading. Check reading order and line breaks before processing the whole book.</p>
+      </section>
+      <section class="flow" id="studio">
+        <h2>Three steps to an ebook</h2>
+        <div class="steps">
+          <article>
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              class="lucide lucide-scan-text"
+              aria-hidden="true"
+            >
+              <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
+              <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
+              <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
+              <path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
+              <path d="M7 8h8"></path>
+              <path d="M7 12h10"></path>
+              <path d="M7 16h6"></path>
+            </svg>
+            <h3>Import a PDF</h3>
+            <p>
+              Test a few pages for reading order before running OCR on the book.
+            </p>
+          </article>
+          <article>
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              class="lucide lucide-text-cursor-input"
+              aria-hidden="true"
+            >
+              <path d="M5 4h1a3 3 0 0 1 3 3 3 3 0 0 1 3-3h1"></path>
+              <path d="M13 20h-1a3 3 0 0 1-3-3 3 3 0 0 1-3 3H5"></path>
+              <path d="M5 16H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h1"></path>
+              <path d="M13 8h7a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-7"></path>
+              <path d="M9 7v10"></path>
+            </svg>
+            <h3>Check the text</h3>
+            <p>Zoom in on rare characters and accept or keep each reading.</p>
+          </article>
+          <article>
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              class="lucide lucide-book-open-check"
+              aria-hidden="true"
+            >
+              <path d="M12 21V7"></path>
+              <path d="m16 12 2 2 4-4"></path>
+              <path
+                d="M22 6V4a1 1 0 0 0-1-1h-5a4 4 0 0 0-4 4 4 4 0 0 0-4-4H3a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h6a3 3 0 0 1 3 3 3 3 0 0 1 3-3h6a1 1 0 0 0 1-1v-1.3"
+              ></path>
+            </svg>
+            <h3>Publish chapters</h3>
+            <p>
+              Check contents and notes, then export EPUB 3 or Markdown by
+              chapter.
+            </p>
+          </article>
         </div>
-
-        <div class="ledger-4">
-          <div class="ledger-item">
-            <span class="ledger-num">I.</span>
-            <h3>Selectable Crash-Safe OCR</h3>
-            <p>Choose PaddleOCR-VL-1.8 (layout analysis, figures, chunked resume) or any configured multimodal AI Vision model. Persistent receipt tracking prevents duplicate submissions.</p>
-          </div>
-          <div class="ledger-item">
-            <span class="ledger-num">II.</span>
-            <h3>Side-by-Side Proofreading</h3>
-            <p>Zoom into a scan to check a character. Read both sides of a page break before joining a split sentence.</p>
-          </div>
-          <div class="ledger-item">
-            <span class="ledger-num">III.</span>
-            <h3>Unified AI Assistant</h3>
-            <p>Non-blocking right drawer consolidates single-page, whole-book, and structure review. Text-first workflow escalates to page images only when AI explicitly requests visual verification.</p>
-          </div>
-          <div class="ledger-item">
-            <span class="ledger-num">IV.</span>
-            <h3>EPUB 3 Studio &amp; Publishing</h3>
-            <p>Direct inline block editing, multi-select batch formatting, chapter split/merge, preflight validation, custom CSS, Sigil/Calibre handoff, and atomic verified archive publishing.</p>
-          </div>
+      </section>
+      <section class="faq" id="faq">
+        <div>
+          <h2>FAQ</h2>
+          <a
+            id="architecture"
+            href="https://github.com/weiserTelysta/TelystaScribe/blob/main/README.md"
+            >Read the docs<svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              class="lucide lucide-arrow-up-right"
+              aria-hidden="true"
+            >
+              <path d="M7 7h10v10"></path>
+              <path d="M7 17 17 7"></path></svg
+          ></a>
         </div>
-      </div>
-    </section>
-
-    <!-- EPUB STUDIO -->
-    <section id="studio" class="surface-alt">
-      <div class="container">
-        <div class="section-head">
-          <div class="kicker">02 · EPUB 3 Studio</div>
-          <h2>See how verse, notes and headings will read</h2>
-          <p class="muted">Import OCR projects, external Markdown documents, or existing EPUB 3 files—or create a blank book from scratch. Every text edit and structural adjustment compiles directly into the live reader preview.</p>
+        <div>
+          <details>
+            <summary>
+              Can I proofread vertical Chinese scans?<svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                class="lucide lucide-plus"
+                aria-hidden="true"
+              >
+                <path d="M5 12h14"></path>
+                <path d="M12 5v14"></path>
+              </svg>
+            </summary>
+            <p>
+              Yes. Test a few pages to check character recognition, column order
+              and notes. You can publish in horizontal type.
+            </p>
+          </details>
+          <details>
+            <summary>
+              Can I start with an EPUB or Markdown file?<svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                class="lucide lucide-plus"
+                aria-hidden="true"
+              >
+                <path d="M5 12h14"></path>
+                <path d="M12 5v14"></path>
+              </svg>
+            </summary>
+            <p>
+              Yes. Import it directly into the editor to revise chapters,
+              headings and the cover.
+            </p>
+          </details>
+          <details>
+            <summary>
+              Do I need an AI provider?<svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                class="lucide lucide-plus"
+                aria-hidden="true"
+              >
+                <path d="M5 12h14"></path>
+                <path d="M12 5v14"></path>
+              </svg>
+            </summary>
+            <p>
+              You can edit and typeset manually. Network OCR sends selected
+              pages to the provider you configure.
+            </p>
+          </details>
+          <details>
+            <summary>
+              How do I get started?<svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                class="lucide lucide-plus"
+                aria-hidden="true"
+              >
+                <path d="M5 12h14"></path>
+                <path d="M12 5v14"></path>
+              </svg>
+            </summary>
+            <p>
+              Get the Mac DMG or Windows installer from GitHub Releases. Import
+              a PDF from the library and choose an OCR service.
+            </p>
+          </details>
         </div>
-
-        <div class="columns-3">
-          <div class="col-block">
-            <h3>3-Pane WYSIWYG Block Editor</h3>
-            <p>Left TOC, metadata, cover &amp; CSS; center inline-editable blocks with split-at-cursor, multi-select merge, role tags (H1–H3, quote, verse, note, caption), alignment &amp; page breaks; right live preview with 2-way click sync.</p>
-          </div>
-          <div class="col-block">
-            <h3>Historical &amp; CJK Typography</h3>
-            <p>Dedicated profiles for historical literature, classical poetry, and modern prose. Accurate cross-chapter footnote routing, clean HTML table normalization, pseudo-LaTeX unwrapping, and vertical-rl with tate-chu-yoko.</p>
-          </div>
-          <div class="col-block">
-            <h3>Preflight &amp; Open Handoff</h3>
-            <p>Built-in preflight checks catch missing covers, empty chapters, broken footnotes, and uncleaned OCR artifacts. Export verified EPUB 3 + chaptered Markdown ZIP, or open directly in Sigil / Calibre.</p>
-          </div>
-        </div>
-
-        <div class="spec-strip">
-          <div class="spec-cell">
-            <strong>10,000+</strong>
-            <span>Pages verified in offline stress export (&lt; 2s for 60 archives)</span>
-          </div>
-          <div class="spec-cell">
-            <strong>12+</strong>
-            <span>Built-in AI provider presets + local Ollama / LM Studio</span>
-          </div>
-          <div class="spec-cell">
-            <strong>100%</strong>
-            <span>Backward compatible with v0.2 project directories &amp; CLI</span>
-          </div>
-          <div class="spec-cell">
-            <strong>0</strong>
-            <span>Silent AI overwrites — every edit is grounded &amp; user-confirmed</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- AI ASSISTANT -->
-    <section id="ai">
-      <div class="container">
-        <div class="section-head">
-          <div class="kicker">03 · Human-in-the-Loop AI</div>
-          <h2>Decide which AI suggestions to keep</h2>
-          <p class="muted">AI assistance is designed for philological rigor: never silently rewriting your text, never wasting vision tokens on clean pages, and never leaking API keys into project files.</p>
-        </div>
-
-        <div class="rules-2">
-          <div class="rule-item">
-            <h3>Text-First, On-Demand Vision Escalation</h3>
-            <p>Proofreading sends text first for fast typo and formatting repair. Only when the model detects illegible text or garbled tables and returns a structured vision request does TelystaScribe attach the scanned page image (or flag the page for manual scan inspection if you only use a text model).</p>
-          </div>
-          <div class="rule-item">
-            <h3>Click-to-Locate &amp; Keyboard Review</h3>
-            <p>Every AI suggestion must match a unique anchor in your page text. Click any suggestion card to jump to that page, spotlight the exact passage while dimming surrounding text, and step through reviews rapidly with ↑/↓, Enter (accept), and Delete (dismiss).</p>
-          </div>
-          <div class="rule-item">
-            <h3>Multi-Protocol &amp; Zero-Friction Setup</h3>
-            <p>Supports OpenAI-compatible APIs (DeepSeek, OpenAI, OpenRouter, Qwen, Zhipu, Moonshot, SiliconFlow, Groq, Ollama, LM Studio), Anthropic Claude, and Google Gemini. Add one provider and save your key to start immediately—with optional per-role overrides.</p>
-          </div>
-          <div class="rule-item">
-            <h3>OS Keyring Credential Security</h3>
-            <p>PaddleOCR and AI provider API keys are stored exclusively in macOS Keychain or Windows Credential Manager (with optional environment variable fallback). No secrets are ever written to JSON configs, projects, or logs.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ARCHITECTURE -->
-    <section id="architecture" class="surface-alt">
-      <div class="container">
-        <div class="section-head">
-          <div class="kicker">04 · Engineering Architecture</div>
-          <h2>Shared Rust Core, Thin Desktop Shell, Clean Boundaries</h2>
-          <p class="muted">All OCR scheduling, reading heuristics, Book IR, EPUB 3 compilation, atomic persistence, and AI protocol adapters live in a pure Rust library shared by both the CLI and the Tauri v2 desktop app.</p>
-        </div>
-
-        <div class="arch-grid">
-          <div class="arch-col">
-            <span class="arch-path">src/</span>
-            <h3>Core Rust Library</h3>
-            <ul>
-              <li>Atomic file writes (temp + fsync + persist) &amp; advisory locks</li>
-              <li>Book IR, EPUB 3 / Markdown compilers &amp; round-trip validation</li>
-              <li>PaddleOCR-VL-1.8 receipt machine &amp; adaptive chunk scheduler</li>
-              <li>Multi-provider AI wire adapters &amp; offline test suite</li>
-            </ul>
-          </div>
-          <div class="arch-col">
-            <span class="arch-path">src-tauri/</span>
-            <h3>Tauri v2 Backend</h3>
-            <ul>
-              <li>Async spawn_blocking IPC commands (zero main-thread jank)</li>
-              <li>Latest-request-wins PDFium render worker for instant flipping</li>
-              <li>Background batch queue &amp; whole-book AI worker threads</li>
-              <li>GitHub Releases auto-updater with Minisign verification</li>
-            </ul>
-          </div>
-          <div class="arch-col">
-            <span class="arch-path">web/</span>
-            <h3>React + TypeScript UI</h3>
-            <ul>
-              <li>Persistent mounted stages for 0ms tab switching</li>
-              <li>3-pane EPUB Studio + collapsible scan lightbox</li>
-              <li>Unified AI Assistant drawer &amp; floating auto-fade toasts</li>
-              <li>Bilingual English / Simplified Chinese interface</li>
-            </ul>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- QUICK START -->
-    <section id="quickstart">
-      <div class="container">
-        <div class="section-head">
-          <div class="kicker">05 · Quick Start</div>
-          <h2>Run Desktop App or Headless CLI Locally</h2>
-          <p class="muted">Requires Rust (cargo) and Node.js 20+. PDFium runtime is downloaded automatically via the setup script for scanned PDF rendering.</p>
-        </div>
-
-        <div class="code-grid">
-          <div class="code-card">
-            <div class="code-head">
-              <span>Desktop App (Tauri v2 Dev Mode)</span>
-              <button class="copy-btn" type="button" data-copy="git clone https://github.com/weiserTelysta/TelystaScribe.git&#10;cd TelystaScribe&#10;sh scripts/dev.sh">Copy</button>
-            </div>
-            <pre><code>git clone https://github.com/weiserTelysta/TelystaScribe.git
-cd TelystaScribe
-sh scripts/dev.sh</code></pre>
-          </div>
-
-          <div class="code-card">
-            <div class="code-head">
-              <span>Core CLI &amp; Offline Verification</span>
-              <button class="copy-btn" type="button" data-copy="cargo test --offline&#10;cargo run -- open /path/to/book.pdf&#10;cargo run -- export-epub /path/to/project out.epub --vertical">Copy</button>
-            </div>
-            <pre><code>cargo test --offline
-cargo run -- open /path/to/book.pdf
-cargo run -- export-epub /path/to/project out.epub --vertical</code></pre>
-          </div>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <footer>
-    <div class="container foot-wrap">
-      <div>
-        <span class="foot-brand">TelystaScribe</span> · <span>Open-source historical OCR &amp; EPUB 3 publishing workbench (MIT License).</span>
-      </div>
-      <div class="foot-links">
-        <a href="https://github.com/weiserTelysta/TelystaScribe" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/weiserTelysta/TelystaScribe/releases" target="_blank" rel="noopener">Releases</a>
-        <a href="https://github.com/weiserTelysta/TelystaScribe/blob/main/docs/architecture.md" target="_blank" rel="noopener">Docs</a>
-        <a href="https://github.com/weiserTelysta/TelystaScribe/blob/main/README.md" target="_blank" rel="noopener">README</a>
-      </div>
-    </div>
-  </footer>
-
-  <script src="./site.js"></script>
-</body>
+      </section>
+    </main>
+    <footer id="quickstart">
+      <a class="brand" href="#top"
+        ><img alt="" src="./book.svg" width="34" height="34" />TelystaScribe</a
+      ><a href="https://github.com/weiserTelysta/TelystaScribe/issues"
+        >Report an issue</a
+      ><a href="https://github.com/weiserTelysta/TelystaScribe/releases/latest"
+        >Download<svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          class="lucide lucide-arrow-up-right"
+          aria-hidden="true"
+        >
+          <path d="M7 7h10v10"></path>
+          <path d="M7 17 17 7"></path></svg
+      ></a>
+    </footer>
+    <script src="./site.js"></script>
+  </body>
 </html>
