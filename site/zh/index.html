@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TelystaScribe · 中文扫描 PDF 的 OCR 校对与 EPUB 3 排版</title>
+  <meta name="description" content="逐页对照原图校正 OCR，按章节整理正文、诗行和注文。切换横排与竖排，检查目录和脚注，再导出 EPUB 3 或分章 Markdown。已有 EPUB 或 Markdown 也能直接编辑。">
+  <link rel="canonical" href="https://weisertelysta.github.io/TelystaScribe/zh/">
+  <link rel="alternate" hreflang="en" href="https://weisertelysta.github.io/TelystaScribe/">
+  <link rel="alternate" hreflang="zh-CN" href="https://weisertelysta.github.io/TelystaScribe/zh/">
+  <link rel="alternate" hreflang="x-default" href="https://weisertelysta.github.io/TelystaScribe/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="TelystaScribe">
+  <meta property="og:url" content="https://weisertelysta.github.io/TelystaScribe/zh/">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:title" content="TelystaScribe · 中文扫描 PDF 的 OCR 校对与 EPUB 3 排版">
+  <meta property="og:description" content="逐页对照原图校正 OCR，按章节整理正文、诗行和注文。切换横排与竖排，检查目录和脚注，再导出 EPUB 3 或分章 Markdown。已有 EPUB 或 Markdown 也能直接编辑。">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="TelystaScribe · 中文扫描 PDF 的 OCR 校对与 EPUB 3 排版">
+  <meta name="twitter:description" content="逐页对照原图校正 OCR，按章节整理正文、诗行和注文。切换横排与竖排，检查目录和脚注，再导出 EPUB 3 或分章 Markdown。已有 EPUB 或 Markdown 也能直接编辑。">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"TelystaScribe","url":"https://weisertelysta.github.io/TelystaScribe/zh/","inLanguage":"zh-CN","applicationCategory":"ProductivityApplication","operatingSystem":"macOS, Windows","description":"逐页对照原图校正 OCR，按章节整理正文、诗行和注文。切换横排与竖排，检查目录和脚注，再导出 EPUB 3 或分章 Markdown。已有 EPUB 或 Markdown 也能直接编辑。","downloadUrl":"https://github.com/weiserTelysta/TelystaScribe/releases","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Serif+SC:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;1,8..60,400&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="../site.css">
+</head>
+<body>
+  <header>
+    <div class="nav-wrap">
+      <a class="brand" href="#">
+        <span>TelystaScribe</span>
+        <span class="brand-ver">EPUB 3</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#workflow">工作流</a>
+        <a href="#studio">EPUB 工作台</a>
+        <a href="#ai">AI 助手</a>
+        <a href="#architecture">技术架构</a>
+        <a href="#quickstart">快速开始</a>
+      </nav>
+      <div class="nav-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <a class="lang-opt" lang="zh-CN" href="../zh/" aria-current="page">中文</a>
+          <a class="lang-opt" lang="en" href="../" >EN</a>
+        </div>
+        <a class="nav-github" href="https://github.com/weiserTelysta/TelystaScribe" target="_blank" rel="noopener">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- HERO -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <div class="hero-stack">
+            <span class="hero-stack-dot" aria-hidden="true"></span>
+            <span>桌面应用 · macOS 与 Windows</span>
+          </div>
+          <h1>把扫描古籍与旧书<br>做成可读的电子书</h1>
+          <p class="lead">逐页对照原图校正 OCR，按章节整理正文、诗行和注文。切换横排与竖排，检查目录和脚注，再导出 EPUB 3 或分章 Markdown。已有 EPUB 或 Markdown 也能直接编辑。</p>
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="https://github.com/weiserTelysta/TelystaScribe/releases" target="_blank" rel="noopener">下载桌面版</a>
+            <a class="btn btn-outline" href="#quickstart">本地快速启动</a>
+            <a class="btn btn-text" href="https://github.com/weiserTelysta/TelystaScribe" target="_blank" rel="noopener">浏览源码 →</a>
+          </div>
+          <div class="hero-meta">
+            <span>双模式：OCR 与独立 EPUB</span>
+            <span>AI 审阅式建议，绝不静默改稿</span>
+            <span>系统钥匙串加密存密钥</span>
+            <span>MIT 开源协议</span>
+          </div>
+        </div>
+
+        <!-- Interactive Proofreader Specimen -->
+        <div class="specimen" aria-label="Workspace Preview">
+          <div class="specimen-bar">
+            <span class="specimen-file">folio-01.xhtml</span>
+            <div class="specimen-tabs" role="group" aria-label="Reading direction">
+              <button class="mock-tab active" type="button" data-mode="horizontal">横排 LTR</button>
+              <button class="mock-tab" type="button" data-mode="vertical">竖排 RTL</button>
+            </div>
+            <span class="specimen-status" id="mockStatus">AI 审阅 (2)</span>
+          </div>
+          <div class="specimen-body">
+            <div class="specimen-pane">
+              <div class="pane-label">扫描原页</div>
+              <div class="scan-leaf" lang="zh-Hant">
+                <div class="scan-title">卷一 · 史料考辨</div>
+                <div>大中十一年丁丑，唐宣宗詔修實錄。<sup style="font-size:0.72em;">[1]</sup> 繁注誤刊，亟宜校定。</div>
+              </div>
+            </div>
+            <div class="specimen-pane">
+              <div class="pane-label">实时阅读器预览</div>
+              <div id="mockReader" class="mock-reader" lang="zh-Hant">
+                <div class="reader-title">卷一 · 史料考辨</div>
+                <div>大中十一年丁丑，唐宣宗詔修實錄。<sup>1</sup> <mark id="mockPhrase">繁注</mark>誤刊，亟宜校定。</div>
+              </div>
+            </div>
+            <div class="specimen-pane">
+              <div class="pane-label">原文锚点建议</div>
+              <div class="diff-card">
+                <div class="diff-line diff-old"><span class="diff-sign">−</span><s>繁注誤刊</s></div>
+                <div class="diff-line diff-new"><span class="diff-sign">+</span><span>集注誤刊</span></div>
+                <div class="diff-foot">
+                  <span class="diff-reason">形近字误识</span>
+                  <button id="mockAcceptBtn" class="diff-action" type="button">采纳</button>
+                </div>
+              </div>
+              <div class="vision-note">
+                <div class="vision-note-title">按需看图复核</div>
+                <div class="vision-note-desc">先传纯文字，仅在缺字或乱码无法确定时请求原图。</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DUAL MODE + WORKFLOW -->
+    <section id="workflow">
+      <div class="container">
+        <div class="section-head">
+          <div class="kicker">01 · 端到端出版流水线</div>
+          <h2>从第一张扫描页到最后一条注文</h2>
+          <p class="muted">试做一本书时，先选含有跨页段落、注文和目录的几页。确认识别顺序和断行后，再处理全书。</p>
+        </div>
+
+        <div class="ledger-4">
+          <div class="ledger-item">
+            <span class="ledger-num">I.</span>
+            <h3>可选引擎与防重跑 OCR</h3>
+            <p>支持 PaddleOCR-VL-1.8（版面解析、插图提取、分批续跑）及任意多模态 AI 视觉 OCR。持久化回执状态机防止断网重提与重复计费。</p>
+          </div>
+          <div class="ledger-item">
+            <span class="ledger-num">II.</span>
+            <h3>图文对照高效校对</h3>
+            <p>并排查看扫描页和识别稿，放大核对字形。遇到跨页句子，先检查上下页再决定是否接段。</p>
+          </div>
+          <div class="ledger-item">
+            <span class="ledger-num">III.</span>
+            <h3>统一 AI 助手侧边抽屉</h3>
+            <p>非阻塞右侧抽屉整合单页/全文校勘与 EPUB 结构分析。先传纯文字，仅当 AI 主动返回看图请求时再附原图或标入疑页。</p>
+          </div>
+          <div class="ledger-item">
+            <span class="ledger-num">IV.</span>
+            <h3>专业 EPUB 3 排版与发布</h3>
+            <p>所见即所得的段落文本直改、多选批量排版、光标拆段/合并、出版前体检、自定义 CSS、一键移交 Sigil / Calibre，以及原子校验发布。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- EPUB STUDIO -->
+    <section id="studio" class="surface-alt">
+      <div class="container">
+        <div class="section-head">
+          <div class="kicker">02 · EPUB 3 工作台</div>
+          <h2>看着成书效果，调整诗行与章节</h2>
+          <p class="muted">不仅承接 OCR 书稿，还可直接导入 Markdown、解包修改现有 EPUB 3 或从零新建书籍。每次改字与结构调整均实时编译并反映在右侧阅读器预览中。</p>
+        </div>
+
+        <div class="columns-3">
+          <div class="col-block">
+            <h3>三栏所见即所得块编辑器</h3>
+            <p>左栏管理目录、书目元数据、封面与自定义 CSS；中栏直接编辑段落正文、光标拆段、多选合并、切换语义（H1–H3 / 引文 / 诗行 / 注文 / 图注）与对齐分页；右栏支持点击双向定位预览。</p>
+          </div>
+          <div class="col-block">
+            <h3>历史文献与中文横竖排精修</h3>
+            <p>内置历史文献、古籍诗词、现代散文三种识别预设。支持跨章脚注自动归属、不规范 HTML 表格清洗、伪 LaTeX 文本块还原以及竖排纵中横（tate-chu-yoko）。</p>
+          </div>
+          <div class="col-block">
+            <h3>出版前体检与开放生态</h3>
+            <p>自动检测缺封面、空章节、脚注断链与残留 OCR 伪公式。一键原子输出经回环校验的 EPUB 3 与分章 Markdown ZIP，并可直接用 Sigil / Calibre 打开精修。</p>
+          </div>
+        </div>
+
+        <div class="spec-strip">
+          <div class="spec-cell">
+            <strong>10,000+</strong>
+            <span>离线压测实测规模（60 份归档回环校验 &lt; 2 秒）</span>
+          </div>
+          <div class="spec-cell">
+            <strong>12+</strong>
+            <span>内置主流 AI 厂商预设 + 本地 Ollama / LM Studio</span>
+          </div>
+          <div class="spec-cell">
+            <strong>100%</strong>
+            <span>100% 向下兼容 v0.2 项目目录结构与 CLI 命令</span>
+          </div>
+          <div class="spec-cell">
+            <strong>0</strong>
+            <span>AI 静默改稿次数——所有修改均经唯一锚点校验与人工确认</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- AI ASSISTANT -->
+    <section id="ai">
+      <div class="container">
+        <div class="section-head">
+          <div class="kicker">03 · 人机协同 AI 校勘</div>
+          <h2>让 AI 标出疑点，由你决定是否修改</h2>
+          <p class="muted">围绕文献校勘的严谨性设计：绝不静默篡改原稿，不对清晰页面浪费多模态费用，也绝不将 API Key 明文写入项目或配置。</p>
+        </div>
+
+        <div class="rules-2">
+          <div class="rule-item">
+            <h3>先传纯文字，AI 需要时再请求原图</h3>
+            <p>初审阶段只传纯文本快速排查错字与排版问题；仅当 AI 判断某页存在乱码、缺字或歧义并返回看图请求时，才自动调用多模态模型复核（若只配了纯文本模型，则保留文字建议并将看图请求标入疑页，绝不报错中断）。</p>
+          </div>
+          <div class="rule-item">
+            <h3>点击卡片直达定位 + 键盘流审阅</h3>
+            <p>每条建议都经过原文唯一片段校验。点击任意建议卡片即可跳转到对应页，高亮原文并短暂压暗周围文字；支持 ↑/↓ 切换、Enter 采纳、Delete 忽略、Esc 收起。</p>
+          </div>
+          <div class="rule-item">
+            <h3>多协议接入，添加即用</h3>
+            <p>原生支持 OpenAI 兼容协议（DeepSeek、OpenAI、OpenRouter、通义千问、智谱、月之暗面、硅基流动、Groq、Ollama、LM Studio）、Anthropic Claude 与 Google Gemini。添加服务商并存 Key 即可开跑，也支持按任务拆分模型。</p>
+          </div>
+          <div class="rule-item">
+            <h3>操作系统凭据库隔离保存</h3>
+            <p>PaddleOCR 与各平台 AI API Key 分槽加密存入 macOS 钥匙串或 Windows 凭据管理器（并支持环境变量回退），绝不落盘到 JSON 配置文件或日志中。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ARCHITECTURE -->
+    <section id="architecture" class="surface-alt">
+      <div class="container">
+        <div class="section-head">
+          <div class="kicker">04 · 工程架构</div>
+          <h2>纯 Rust 核心库驱动，桌面端与 CLI 共享同一套引擎</h2>
+          <p class="muted">OCR 调度、版面解析、Book IR、EPUB 3 编译、原子持久化与多厂商 AI 协议全部收敛在无 UI 依赖的 Rust 核心库中，确保高吞吐与可离线测试。</p>
+        </div>
+
+        <div class="arch-grid">
+          <div class="arch-col">
+            <span class="arch-path">src/</span>
+            <h3>Rust 核心库</h3>
+            <ul>
+              <li>原子写入（同目录临时文件 + fsync + 原子替换）与文件锁</li>
+              <li>Book IR、EPUB 3 / Markdown 编译器与归档回环校验</li>
+              <li>PaddleOCR-VL-1.8 防重提回执状态机与自适应并发调度</li>
+              <li>多厂商 AI 协议适配器与零网络离线单元测试</li>
+            </ul>
+          </div>
+          <div class="arch-col">
+            <span class="arch-path">src-tauri/</span>
+            <h3>Tauri v2 后端</h3>
+            <ul>
+              <li>全异步 spawn_blocking IPC 命令，杜绝界面主线程卡顿</li>
+              <li>单线程最新请求优先的 PDFium 渲染器，快速翻页不排队</li>
+              <li>非阻塞后台批量队列与全书 AI 校勘工作线程</li>
+              <li>GitHub Releases + Minisign 验签远端自动更新</li>
+            </ul>
+          </div>
+          <div class="arch-col">
+            <span class="arch-path">web/</span>
+            <h3>React + TypeScript 前端</h3>
+            <ul>
+              <li>三阶段常驻挂载，切换识别 / 校对 / EPUB 零延迟</li>
+              <li>三栏可编辑 EPUB 工作台 + 可折叠原图放大镜</li>
+              <li>统一 AI 助手右侧抽屉 + 顶部浮动渐隐 Toast</li>
+              <li>内置中英文界面即时切换</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- QUICK START -->
+    <section id="quickstart">
+      <div class="container">
+        <div class="section-head">
+          <div class="kicker">05 · 快速开始</div>
+          <h2>本地运行桌面端或无头 CLI</h2>
+          <p class="muted">需要安装 Rust (cargo) 与 Node.js 20+。扫描 PDF 渲染所需的 PDFium 运行库可通过内置脚本自动配置。</p>
+        </div>
+
+        <div class="code-grid">
+          <div class="code-card">
+            <div class="code-head">
+              <span>桌面端开发模式（Tauri v2）</span>
+              <button class="copy-btn" type="button" data-copy="git clone https://github.com/weiserTelysta/TelystaScribe.git&#10;cd TelystaScribe&#10;sh scripts/dev.sh">复制</button>
+            </div>
+            <pre><code>git clone https://github.com/weiserTelysta/TelystaScribe.git
+cd TelystaScribe
+sh scripts/dev.sh</code></pre>
+          </div>
+
+          <div class="code-card">
+            <div class="code-head">
+              <span>核心 CLI 与离线测试</span>
+              <button class="copy-btn" type="button" data-copy="cargo test --offline&#10;cargo run -- open /path/to/book.pdf&#10;cargo run -- export-epub /path/to/project out.epub --vertical">复制</button>
+            </div>
+            <pre><code>cargo test --offline
+cargo run -- open /path/to/book.pdf
+cargo run -- export-epub /path/to/project out.epub --vertical</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container foot-wrap">
+      <div>
+        <span class="foot-brand">TelystaScribe</span> · <span>开源历史文献 OCR 校勘与 EPUB 3 排版工作台（MIT 协议）。</span>
+      </div>
+      <div class="foot-links">
+        <a href="https://github.com/weiserTelysta/TelystaScribe" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/weiserTelysta/TelystaScribe/releases" target="_blank" rel="noopener">版本发布</a>
+        <a href="https://github.com/weiserTelysta/TelystaScribe/blob/main/docs/architecture.md" target="_blank" rel="noopener">开发文档</a>
+        <a href="https://github.com/weiserTelysta/TelystaScribe/blob/main/README.zh-CN.md" target="_blank" rel="noopener">中文 README</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="../site.js"></script>
+</body>
+</html>

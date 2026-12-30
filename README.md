@@ -2,13 +2,17 @@
 
 **English** | [简体中文](README.zh-CN.md) | [Project Website](https://weisertelysta.github.io/TelystaScribe/)
 
-Scanned Historical Literature OCR Proofreading & Standalone Professional EPUB 3 Studio.
+**Turn scanned PDFs into searchable Chinese ebooks.** TelystaScribe pairs OCR with side-by-side proofreading and EPUB 3 typesetting. You can also start from an existing Markdown or EPUB manuscript.
 
-**TelystaScribe** is a cross-platform desktop and CLI application (macOS & Windows) built with a shared **Rust** core, **Tauri v2**, and **React + TypeScript + Tailwind CSS**.
+[Download desktop app](https://github.com/weiserTelysta/TelystaScribe/releases) · [Try the interactive proofreader](https://weisertelysta.github.io/TelystaScribe/#mockReader) · [中文产品页](https://weisertelysta.github.io/TelystaScribe/zh/)
 
-It is designed for two seamlessly connected workflows:
-1. **Scanned Book OCR & Proofreading** — tailored for historical literature (multi-level chapters, scholarly footnotes/endnotes, chronology/genealogy tables, mixed classical/modern text, horizontal & vertical CJK layouts).
-2. **Standalone-Capable Professional EPUB 3 Studio** — edit OCR-backed books or directly import external **Markdown**, existing **EPUB 3** files, or start a blank book in a 3-pane visual EPUB editor with real-time horizontal/vertical e-reader preview and round-trip conformance validation.
+## Proofread your first book
+
+1. Test a few pages containing a heading, a sentence split across scans and a poem with notes. Network OCR sends pages to the selected provider. Only upload material you have permission to share.
+2. Compare names, rare characters and notes against the scan. Read both sides of a page break before joining paragraphs. Review individual AI suggestions before applying them.
+3. Preview by chapter. Check the contents, footnotes and verse breaks in horizontal or vertical layout. Export EPUB 3 or Markdown by chapter.
+
+**Development preview** — The 0.4.x desktop build adds local OCR plugins, normal and focused review, shortcut preferences and project backups. Check release notes for the features in each public download.
 
 ## Key Features
 

@@ -1,10 +1,18 @@
 # TelystaScribe
 
-[English](README.md) | **简体中文** | [项目介绍页](https://weisertelysta.github.io/TelystaScribe/?lang=zh)
+[English](README.md) | **简体中文** | [项目介绍页](https://weisertelysta.github.io/TelystaScribe/zh/)
 
-扫描版历史文献 OCR 校对与独立专业 EPUB 3 排版工作台。
+**把扫描 PDF 做成能检索、能跳转的中文电子书。** TelystaScribe 在同一个桌面工作台里提供 OCR、原页对照校对和 EPUB 3 排版。也可以从已有 Markdown 或 EPUB 开始。
 
-**TelystaScribe** 是一款跨平台桌面端与命令行应用（支持 macOS 与 Windows），基于共享 **Rust** 核心引擎、**Tauri v2** 以及 **React + TypeScript + Tailwind CSS** 构建，同时完整保留 v0.2 项目目录、分章 Markdown 导出与全部 CLI 子命令向后兼容。
+[下载桌面版](https://github.com/weiserTelysta/TelystaScribe/releases) · [试用横竖排与校对演示](https://weisertelysta.github.io/TelystaScribe/zh/#mockReader) · [English website](https://weisertelysta.github.io/TelystaScribe/)
+
+## 第一次校对一本书
+
+1. 先选几页试识别，包含目录、跨页正文和带注释的诗。网络 OCR 会向所选服务发送页面，请确认有权上传。
+2. 对照原图复核人名、异体字和注文。遇到断句时读完相邻两页，再决定是否接段。AI 建议可以逐条取舍。
+3. 按章节预览，检查目录、脚注和诗行。根据阅读习惯选择横排或竖排，再导出 EPUB 3 或分章 Markdown。
+
+**开发版预览**　0.4.x 增加本地 OCR 插件、普通与集中校对、快捷键和备份恢复。公开安装包的功能以发布说明为准。
 
 ## 核心能力
 
