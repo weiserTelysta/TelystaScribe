@@ -415,7 +415,7 @@ em {
 }
 .poem.vertical {
   writing-mode: vertical-rl;
-  height: 276px;
+  height: 288px;
   font-size: 15px;
 }
 .vertical small {
@@ -644,7 +644,7 @@ footer .brand {
     font-size: clamp(14px, 4vw, 18px);
   }
   .poem.vertical {
-    height: 266px;
+    height: 288px;
   }
   .flow,
   .faq {
@@ -767,3 +767,7 @@ footer .brand {
     margin: 16px 0 12px;
   }
 }
+.poem.vertical div { white-space: nowrap; }
+.poem button { display: inline; letter-spacing: inherit; }
+.poem:not(.accepted):not(.kept) button:hover { box-shadow: 0 0 0 2px #6e96876b; border-radius: 4px; }
+.poem button:disabled { cursor: text; }

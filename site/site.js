@@ -38,6 +38,7 @@ $("#replay").onclick = () => {
   scan();
 };
 function review(state) {
+  for (const btn of poem.querySelectorAll("button")) btn.disabled = !!state;
   poem.classList.toggle("accepted", state === "accepted");
   poem.classList.toggle("kept", state === "kept");
   $("#keep").hidden = $("#accept").hidden = !!state;
@@ -78,3 +79,6 @@ for (const btn of document.querySelectorAll("[data-dir]"))
         320,
       );
   };
+
+$("del button").onclick = () => review("kept");
+$("ins button").onclick = () => review("accepted");
