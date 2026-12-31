@@ -16,69 +16,45 @@ for (const link of document.querySelectorAll(".lang-opt")) {
     link.hash = location.hash;
   });
 }
-const $ = (s) => document.querySelector(s),
-  demo = $(".window"),
-  poem = $(".poem"),
-  statusLine = $(".decision span"),
-  initial = statusLine.innerHTML;
-const motion = matchMedia("(prefers-reduced-motion: reduce)");
-function scan() {
-  demo.classList.remove("scanning");
-  void demo.offsetWidth;
-  demo.classList.add("scanning");
-}
-new IntersectionObserver(([entry], observer) => {
-  if (entry.isIntersecting) {
-    scan();
-    observer.disconnect();
-  }
-}).observe(demo);
-$("#replay").onclick = () => {
-  review("");
-  scan();
-};
-function review(state) {
-  for (const btn of poem.querySelectorAll("button")) btn.disabled = !!state;
-  poem.classList.toggle("accepted", state === "accepted");
-  poem.classList.toggle("kept", state === "kept");
-  $("#keep").hidden = $("#accept").hidden = !!state;
-  $("#undo").hidden = !state;
-  const zh = currentLang === "zh";
-  if (!state) statusLine.innerHTML = initial;
-  else
-    statusLine.textContent =
-      state === "accepted"
-        ? zh
-          ? "已采纳「弦」"
-          : "Accepted 弦"
-        : zh
-          ? "已保留「絃」"
-          : "Kept 絃";
-  if (!motion.matches)
-    poem
-      .querySelector(state === "kept" ? "del" : "ins")
-      .animate(
-        [{ boxShadow: "0 0 0 5px #00a97b44" }, { boxShadow: "none" }],
-        600,
-      );
-}
-$("#keep").onclick = () => review("kept");
-$("#accept").onclick = () => review("accepted");
-$("#undo").onclick = () => review("");
-for (const btn of document.querySelectorAll("[data-dir]"))
+const shot = document.querySelector(".mainshot"),
+  picture = shot.querySelector("img"),
+  expand = document.querySelector(".expand");
+const tabs = document.querySelectorAll(".switch button");
+for (const btn of tabs)
   btn.onclick = () => {
-    for (const item of document.querySelectorAll("[data-dir]"))
-      item.setAttribute("aria-pressed", String(item === btn));
-    poem.classList.toggle("vertical", btn.dataset.dir === "v");
-    if (!motion.matches)
-      poem.animate(
-        [
-          { opacity: 0.25, transform: "translateY(6px)" },
-          { opacity: 1, transform: "none" },
-        ],
-        320,
-      );
+    for (const tab of tabs)
+      tab.setAttribute("aria-pressed", String(tab === btn));
+    expand.href = shot.href = picture.src = btn.dataset.src;
+    picture.alt = btn.dataset.text;
+    shot.setAttribute(
+      "aria-label",
+      expand.textContent.trim() + " · " + picture.alt,
+    );
+    if (!matchMedia("(prefers-reduced-motion:reduce)").matches)
+      picture.animate([{ opacity: 0.6 }, { opacity: 1 }], { duration: 230 });
   };
-
-$("del button").onclick = () => review("kept");
-$("ins button").onclick = () => review("accepted");
+const modal = document.querySelector("dialog");
+modal.querySelector("button").onclick = () => modal.close();
+modal.onclick = (e) => {
+  if (e.target === modal) modal.close();
+};
+for (const link of document.querySelectorAll(".shot,.expand"))
+  link.onclick = (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || !modal.showModal)
+      return;
+    e.preventDefault();
+    const img = modal.querySelector("img");
+    img.src = modal.querySelector("a").href = link.href;
+    img.alt = (link.querySelector("img") || picture).alt;
+    modal.showModal();
+  };
+const toc = document.querySelectorAll("aside a");
+const sections = Array.from(toc, (a) => document.querySelector(a.hash));
+function syncSection() {
+  let index = sections.findLastIndex(
+    (s) => s.getBoundingClientRect().top < innerHeight * 0.35,
+  );
+  toc.forEach((a, i) => a.classList.toggle("active", i === Math.max(index, 0)));
+}
+addEventListener("scroll", syncSection, { passive: true });
+syncSection();

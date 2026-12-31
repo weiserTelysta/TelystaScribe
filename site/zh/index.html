@@ -60,7 +60,10 @@
     />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="锦瑟原页与校对稿对照" />
+    <meta
+      property="og:image:alt"
+      content="《岳阳楼记》竖排原页、校对稿和电子书预览"
+    />
     <meta
       name="twitter:image"
       content="https://weisertelysta.github.io/TelystaScribe/share-zh.png"
@@ -75,540 +78,435 @@
         "image": "https://weisertelysta.github.io/TelystaScribe/share-zh.png",
         "applicationCategory": "ProductivityApplication",
         "operatingSystem": "macOS, Windows",
+        "softwareVersion": "0.3.3",
         "description": "用 TelystaScribe 对照扫描 PDF 校对中文 OCR，保留诗行和注文，预览横排或竖排，导出 EPUB 3 与分章 Markdown。支持 macOS 和 Windows。",
         "downloadUrl": "https://github.com/weiserTelysta/TelystaScribe/releases/latest",
         "offers": { "@type": "Offer", "price": 0, "priceCurrency": "USD" }
       }
     </script>
-    <link rel="icon" href="../book.svg" />
+
+    <link rel="icon" href="../icon.png" />
     <link rel="stylesheet" href="../site.css" />
   </head>
   <body id="top">
     <header>
-      <a class="brand" href="#top"
-        ><img alt="" src="../book.svg" width="34" height="34" />TelystaScribe</a
-      >
-      <nav>
-        <a href="#workflow">交互演示</a><a href="#studio">使用流程</a
-        ><a href="#faq">常见问题</a>
-      </nav>
-      <div class="tools">
-        <a class="lang-opt" lang="en" href="../"
-          ><svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            class="lucide lucide-earth"
-            aria-hidden="true"
-          >
-            <path d="M21.54 15H17a2 2 0 0 0-2 2v4.54"></path>
-            <path
-              d="M7 3.34V5a3 3 0 0 0 3 3a2 2 0 0 1 2 2c0 1.1.9 2 2 2a2 2 0 0 0 2-2c0-1.1.9-2 2-2h3.17"
-            ></path>
-            <path
-              d="M11 21.95V18a2 2 0 0 0-2-2a2 2 0 0 1-2-2v-1a2 2 0 0 0-2-2H2.05"
-            ></path>
-            <circle cx="12" cy="12" r="10"></circle></svg
-          >English</a
-        ><a
-          class="repo"
-          aria-label="GitHub"
-          href="https://github.com/weiserTelysta/TelystaScribe"
-          ><svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            class="lucide lucide-github"
-            aria-hidden="true"
-          >
-            <path
-              d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"
-            ></path>
-            <path d="M9 18c-4.51 2-5-2-7-2"></path>
-          </svg>
-          GitHub
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            class="lucide lucide-arrow-up-right"
-            aria-hidden="true"
-          >
-            <path d="M7 7h10v10"></path>
-            <path d="M7 17 17 7"></path></svg
-        ></a>
+      <div class="wrap">
+        <a class="brand" href="#top"
+          ><img
+            src="../icon.png"
+            alt=""
+            width="38"
+            height="38"
+          />TelystaScribe</a
+        >
+        <nav>
+          <a href="#workflow">使用方法</a><a href="#studio">EPUB 排版</a
+          ><a href="#faq">常见问题</a>
+        </nav>
+        <div class="links">
+          <a class="lang-opt" href="../" lang="en">English</a
+          ><a href="https://github.com/weiserTelysta/TelystaScribe">GitHub ↗</a>
+        </div>
       </div>
     </header>
     <main>
-      <section class="hero">
-        <div class="land"></div>
-        <div class="pitch">
-          <a
-            href="https://github.com/weiserTelysta/TelystaScribe/releases/latest"
-            class="tag"
-            ><i></i>开源桌面工具 <span>·</span> macOS & Windows
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
+      <section class="intro wrap">
+        <div>
+          <h1>扫描书校对与 EPUB 排版</h1>
+          <p>
+            对照 PDF 原页逐字核对 OCR
+            识别稿，再按章节整理段落、诗行和注文。排版时可以随时翻回原页。
+          </p>
+        </div>
+        <div class="get">
+          <a href="#download" class="cta"
+            ><svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
               width="18"
               height="18"
-              viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              stroke-width="1.8"
               stroke-linecap="round"
               stroke-linejoin="round"
-              class="lucide lucide-chevron-right"
-              aria-hidden="true"
+              stroke-width="1.7"
             >
-              <path d="m9 18 6-6-6-6"></path></svg
-          ></a>
-          <h1>从扫描页到<em>电子书</em></h1>
-          <p>对照原页校正 OCR，保留诗行与注文，导出横排或竖排 EPUB。</p>
-          <div class="actions">
+              <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></svg
+            >下载 TelystaScribe</a
+          ><small>macOS · Windows &nbsp; / &nbsp; v0.3.3</small>
+        </div>
+      </section>
+      <section class="gallery wrap" id="mockReader" aria-label="客户端截图">
+        <div class="switch">
+          <button
+            aria-pressed="true"
+            data-src="../screens/zh-proof.webp"
+            data-text="《岳阳楼记》的竖排原页、可编辑文字与阅读器预览并排显示"
+          >
+            图文校对</button
+          ><button
+            aria-pressed="false"
+            data-src="../screens/zh-studio.webp"
+            data-text="EPUB 工作台中的章节目录、段落编辑与横排正文"
+          >
+            横排预览</button
+          ><button
+            aria-pressed="false"
+            data-src="../screens/zh-vertical.webp"
+            data-text="同一篇《岳阳楼记》按从右到左的竖排方式预览"
+          >
+            竖排预览</button
+          ><a
+            class="expand"
+            aria-label="查看大图"
+            href="../screens/zh-proof.webp"
+            ><svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="1.7"
+            >
+              <path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6" /></svg
+            ><span>查看大图</span></a
+          >
+        </div>
+        <a
+          class="shot mainshot"
+          href="../screens/zh-proof.webp"
+          aria-label="放大查看 · 《岳阳楼记》的竖排原页、可编辑文字与阅读器预览并排显示"
+          ><img
+            src="../screens/zh-proof.webp"
+            width="1980"
+            height="1221"
+            fetchpriority="high"
+            alt="《岳阳楼记》的竖排原页、可编辑文字与阅读器预览并排显示" /><span
+            ><svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="1.7"
+            >
+              <path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6" /></svg></span
+        ></a>
+        <p class="caption">
+          TelystaScribe v0.3.3 界面截图 ·
+          原页据《岳阳楼记》排印，书库、进度及识别稿为示例数据。
+        </p>
+      </section>
+      <div class="guide wrap" id="workflow">
+        <aside>
+          <strong>使用方法</strong
+          ><a href="#start"><small>01</small>导入与书库</a
+          ><a href="#ocr"><small>02</small>识别管理</a
+          ><a href="#ai"><small>03</small>图文校对</a
+          ><a href="#studio"><small>04</small>EPUB 排版</a
+          ><a href="#export"><small>05</small>出版与导出</a>
+        </aside>
+        <div class="chapters">
+          <section id="start">
+            <h2>从扫描 PDF 或已有书稿开始</h2>
+            <p>
+              在书库点「导入扫描
+              PDF」，填入书名和页码范围。第一次处理竖排本，建议挑一页正文和一页带小字注文的页面试识别，先看栏序和注文有没有串到正文里。
+            </p>
             <a
-              class="primary"
-              href="https://github.com/weiserTelysta/TelystaScribe/releases/latest"
-              ><svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                class="lucide lucide-download"
-                aria-hidden="true"
-              >
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="7 10 12 15 17 10"></polyline>
-                <line x1="12" x2="12" y1="15" y2="3"></line></svg
-              >下载桌面版</a
-            ><a class="secondary" href="#workflow"
-              ><svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                class="lucide lucide-circle-play"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="10"></circle>
-                <polygon points="10 8 16 12 10 16 10 8"></polygon></svg
-              >试一试校对</a
-            >
-          </div>
-        </div>
-        <div class="window" id="workflow">
-          <div class="bar">
-            <span class="dots"><i></i><i></i><i></i></span
-            ><b
-              ><svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                class="lucide lucide-book-open"
-                aria-hidden="true"
-              >
-                <path d="M12 7v14"></path>
-                <path
-                  d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"
-                ></path></svg
-              >李商隐诗选</b
-            ><small>交互示例</small>
-          </div>
-          <div class="panes">
-            <div class="source">
-              <div class="sub">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
+              class="shot"
+              href="../screens/zh-library.webp"
+              aria-label="放大查看 · 书库中每本书的识别进度、已校页数和导入入口"
+              ><img
+                src="../screens/zh-library.webp"
+                width="1980"
+                height="1221"
+                loading="lazy"
+                alt="书库中每本书的识别进度、已校页数和导入入口" /><span
+                ><svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
                   width="18"
                   height="18"
-                  viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  stroke-width="1.8"
                   stroke-linecap="round"
                   stroke-linejoin="round"
-                  class="lucide lucide-scan-line"
+                  stroke-width="1.7"
+                >
+                  <path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6" /></svg></span
+            ></a>
+            <dl>
+              <dt>已有文字稿</dt>
+              <dd>
+                直接导入 Markdown 或 EPUB 3，跳过识别。也可以新建空白
+                EPUB，从第一章写起。
+              </dd>
+              <dt>多本书</dt>
+              <dd>
+                批量加入
+                PDF，后台继续识别。在书库里分别查看每本书识别了多少页、人工校过多少页。
+              </dd>
+            </dl>
+          </section>
+          <section id="ocr">
+            <h2>按批次识别，保留已完成的页</h2>
+            <p>
+              在设置中配置 PaddleOCR
+              或支持图像输入的模型，再到「识别管理」选择引擎和并发数。每批都标出原
+              PDF 的起止页，方便查出是哪几页还没返回。
+            </p>
+            <a
+              class="shot"
+              href="../screens/zh-ocr.webp"
+              aria-label="放大查看 · 识别管理中的并发设置、已完成和待处理批次"
+              ><img
+                src="../screens/zh-ocr.webp"
+                width="1980"
+                height="1221"
+                loading="lazy"
+                alt="识别管理中的并发设置、已完成和待处理批次" /><span
+                ><svg
                   aria-hidden="true"
-                >
-                  <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
-                  <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
-                  <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
-                  <path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
-                  <path d="M7 12h10"></path></svg
-                >扫描原页<button id="replay">
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    width="18"
-                    height="18"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.8"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    class="lucide lucide-rotate-ccw"
-                    aria-hidden="true"
-                  >
-                    <path
-                      d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"
-                    ></path>
-                    <path d="M3 3v5h5"></path></svg
-                  >重播识别
-                </button>
-              </div>
-              <div class="bed">
-                <div
-                  class="leaf"
-                  role="img"
-                  aria-label="錦瑟 · 李商隱"
-                  lang="zh-Hant"
-                >
-                  <div class="printing">
-                    <strong>錦瑟</strong><span>唐　李商隱</span
-                    ><span>錦瑟無端五十<mark>弦</mark></span
-                    ><span>一弦一柱思華年</span><span>莊生曉夢迷蝴蝶</span
-                    ><span>望帝春心託杜鵑</span><span>滄海月明珠有淚</span
-                    ><span>藍田日暖玉生煙</span><span>此情可待成追憶</span
-                    ><span>只是當時已惘然</span><b>詩集</b>
-                  </div>
-                </div>
-                <div class="beam"></div>
-              </div>
-            </div>
-            <div class="proof" id="mockReader">
-              <div class="sub">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 24 24"
                   width="18"
                   height="18"
-                  viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  stroke-width="1.8"
                   stroke-linecap="round"
                   stroke-linejoin="round"
-                  class="lucide lucide-file-pen-line"
-                  aria-hidden="true"
+                  stroke-width="1.7"
                 >
-                  <path
-                    d="m18 5-2.414-2.414A2 2 0 0 0 14.172 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2"
-                  ></path>
-                  <path
-                    d="M21.378 12.626a1 1 0 0 0-3.004-3.004l-4.01 4.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"
-                  ></path>
-                  <path d="M8 18h1"></path></svg
-                >校对稿
-                <div class="switch">
-                  <button aria-pressed="true" data-dir="h">横排</button
-                  ><button aria-pressed="false" data-dir="v">竖排</button>
-                </div>
-              </div>
-              <div class="reading" lang="zh-Hant">
-                <div class="poem">
-                  <strong>錦瑟</strong><small>唐 · 李商隱</small>
-                  <div style="--n: 0">
-                    錦瑟無端五十<del><button aria-label="保留絃">絃</button></del><ins><button aria-label="采纳弦">弦</button></ins>，一弦一柱思華年。
-                  </div>
-                  <div style="--n: 1">莊生曉夢迷蝴蝶，望帝春心託杜鵑。</div>
-                  <div style="--n: 2">滄海月明珠有淚，藍田日暖玉生煙。</div>
-                  <div style="--n: 3">此情可待成追憶，只是當時已惘然。</div>
-                </div>
-              </div>
-              <div class="decision" id="ai">
-                <span aria-live="polite">原页用字 <b>弦</b></span
-                ><button id="keep">保留</button
-                ><button id="accept">
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
+                  <path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6" /></svg></span
+            ></a>
+            <p>
+              图中这本书共 52 页，前 40
+              页已经保存。重新打开项目时，先检查最后两批的状态。遇到失败，可以只重置受影响的批次。
+            </p>
+          </section>
+          <section id="ai">
+            <h2>拿不准的字，回到原页核对</h2>
+            <p>
+              《岳阳楼记》开篇有一句「政通人和，百廢具興」。看到“具”，先放大左侧原页。这个版本印的就是“具”，校对时可以保留它，避免顺手改成今天更常见的“俱”。
+            </p>
+            <div class="detail">
+              <a class="shot" href="../screens/zh-proof.webp"
+                ><img
+                  loading="lazy"
+                  alt="《岳阳楼记》的竖排原页、可编辑文字与阅读器预览并排显示"
+                  src="../screens/zh-proof.webp" /><span
+                  ><svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
                     width="18"
                     height="18"
-                    viewBox="0 0 24 24"
                     fill="none"
                     stroke="currentColor"
-                    stroke-width="1.8"
                     stroke-linecap="round"
                     stroke-linejoin="round"
-                    class="lucide lucide-check"
-                    aria-hidden="true"
+                    stroke-width="1.7"
                   >
-                    <path d="M20 6 9 17l-5-5"></path></svg
-                  >采纳</button
-                ><button id="undo" hidden>
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    width="18"
-                    height="18"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.8"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    class="lucide lucide-undo2"
-                    aria-hidden="true"
-                  >
-                    <path d="M9 14 4 9l5-5"></path>
-                    <path
-                      d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"
-                    ></path></svg
-                  >撤销
-                </button>
-              </div>
+                    <path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6" /></svg></span
+              ></a>
             </div>
+            <dl>
+              <dt>跨页接段</dt>
+              <dd>
+                上一页在句中结束时，查看接段判定。按 ⌘ / Ctrl + J
+                切换接段方式，决定本页开头是否另起一段。
+              </dd>
+              <dt>查找与还原</dt>
+              <dd>
+                同一个人名反复识错，可以全书查找替换。改动拿不准时，打开原始 OCR
+                对照，核对后再还原。
+              </dd>
+              <dt>记录校对进度</dt>
+              <dd>
+                核完一页，点「标为已校」。下次筛选「未校对」继续，也可以只看有疑点的页面。
+              </dd>
+              <dt>可选 AI 校对</dt>
+              <dd>
+                只检查当前页，或给出一段页码。助手列出原文和修改建议，你决定哪些写入校对稿。
+              </dd>
+            </dl>
+          </section>
+          <section id="studio">
+            <h2>从一页切换到一章</h2>
+            <p>
+              进入「EPUB
+              排版」，左栏选章节，中间修改正文，右栏看阅读器效果。比如把一首诗误识成一段散文时，可以在光标处拆段，标为诗行，再把下方的小字设为注文。
+            </p>
+            <a
+              class="shot"
+              href="../screens/zh-vertical.webp"
+              aria-label="放大查看 · 同一篇《岳阳楼记》按从右到左的竖排方式预览"
+              ><img
+                src="../screens/zh-vertical.webp"
+                width="1980"
+                height="1221"
+                loading="lazy"
+                alt="同一篇《岳阳楼记》按从右到左的竖排方式预览" /><span
+                ><svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  width="18"
+                  height="18"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="1.7"
+                >
+                  <path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6" /></svg></span
+            ></a>
+            <dl>
+              <dt>目录与层级</dt>
+              <dd>
+                用一到三级标题区分卷、章、节。选中一段就能在它前面拆出新章，再从目录跳回检查。
+              </dd>
+              <dt>版式与书目</dt>
+              <dd>
+                切换横排或竖排，调整字体、行高和首行缩进。补齐作者、译者、出版社与封面，需要时再编辑
+                CSS。
+              </dd>
+            </dl>
+          </section>
+          <section id="export">
+            <h2>导出前，先检查目录和缺图</h2>
+            <p>
+              运行「出版体检」，查看空章节、缺失插图、封面和书目信息。再抽看几处注号、跨页段落和诗行，确认它们在阅读器中的位置。需要整套文件时，点「校验发布」，软件会重新读入生成的
+              EPUB 做检查。
+            </p>
+            <dl>
+              <dt>EPUB 3</dt>
+              <dd>
+                用「另存 EPUB」生成可在电子书阅读器中打开的书。还可以交给 Sigil
+                或 Calibre 继续编辑。
+              </dd>
+              <dt>Markdown</dt>
+              <dd>
+                按章导出 Markdown
+                压缩包，便于在网站上分篇发布，或留作可继续编辑的底稿。
+              </dd>
+            </dl>
+          </section>
+        </div>
+      </div>
+      <section class="faq wrap" id="faq">
+        <h2>常见问题</h2>
+        <div>
+          <details>
+            <summary>一定要配置 API 密钥吗？</summary>
+            <p>
+              导入 Markdown、编辑已有 EPUB、手动校对和导出都不需要密钥。扫描 PDF
+              需要先配置 OCR。选用云端服务时，识别和 AI 校对的费用由服务商收取。
+            </p>
+          </details>
+          <details>
+            <summary>哪些内容会发到网络上？</summary>
+            <p>
+              使用网络 OCR 时，选中的扫描页会发给识别服务。使用 AI
+              校对时，所选文字会发给模型服务，启用看图复核还可能发送原页图像。已有识别稿可以断网编辑和导出。
+            </p>
+          </details>
+          <details>
+            <summary>可以把繁体竖排本做成横排吗？</summary>
+            <p>
+              可以。先检查 OCR 的栏序和夹注，再在 EPUB
+              排版中选择横排。改变排向会保留原有繁简用字。
+            </p>
+          </details>
+          <details>
+            <summary>中途关闭软件，下次从哪里继续？</summary>
+            <p>
+              重新打开书库中的原项目，在识别管理里检查已保存页数和未完成批次。使用
+              PaddleOCR 时，保留项目目录中的任务回执，便于重新查询已提交的任务。
+            </p>
+          </details>
+        </div>
+      </section>
+      <section class="downloads" id="download">
+        <div class="wrap">
+          <div>
+            <h2>下载桌面版</h2>
+            <p>
+              TelystaScribe v0.3.3 ·
+              <a href="https://github.com/weiserTelysta/TelystaScribe/releases"
+                >所有版本 ↗</a
+              >
+            </p>
           </div>
-        </div>
-      </section>
-      <section class="flow" id="studio">
-        <h2>一本书，三步完成</h2>
-        <div class="steps">
-          <article>
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              class="lucide lucide-scan-text"
-              aria-hidden="true"
-            >
-              <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
-              <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
-              <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
-              <path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
-              <path d="M7 8h8"></path>
-              <path d="M7 12h10"></path>
-              <path d="M7 16h6"></path>
-            </svg>
-            <h3>导入 PDF</h3>
-            <p>选几页试识别，确认阅读顺序后再跑全书。</p>
-          </article>
-          <article>
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              class="lucide lucide-text-cursor-input"
-              aria-hidden="true"
-            >
-              <path d="M5 4h1a3 3 0 0 1 3 3 3 3 0 0 1 3-3h1"></path>
-              <path d="M13 20h-1a3 3 0 0 1-3-3 3 3 0 0 1-3 3H5"></path>
-              <path d="M5 16H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h1"></path>
-              <path d="M13 8h7a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-7"></path>
-              <path d="M9 7v10"></path>
-            </svg>
-            <h3>对照原页</h3>
-            <p>放大原图核对异体字，逐条决定是否采纳建议。</p>
-          </article>
-          <article>
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              class="lucide lucide-book-open-check"
-              aria-hidden="true"
-            >
-              <path d="M12 21V7"></path>
-              <path d="m16 12 2 2 4-4"></path>
-              <path
-                d="M22 6V4a1 1 0 0 0-1-1h-5a4 4 0 0 0-4 4 4 4 0 0 0-4-4H3a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h6a3 3 0 0 1 3 3 3 3 0 0 1 3-3h6a1 1 0 0 0 1-1v-1.3"
-              ></path>
-            </svg>
-            <h3>排版出书</h3>
-            <p>检查目录和脚注，导出 EPUB 3 或分章 Markdown。</p>
-          </article>
-        </div>
-      </section>
-      <section class="faq" id="faq">
-        <div>
-          <h2>常见问题</h2>
-          <a
-            id="architecture"
-            href="https://github.com/weiserTelysta/TelystaScribe/blob/main/README.zh-CN.md"
-            >查看文档<svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              class="lucide lucide-arrow-up-right"
-              aria-hidden="true"
-            >
-              <path d="M7 7h10v10"></path>
-              <path d="M7 17 17 7"></path></svg
-          ></a>
-        </div>
-        <div>
-          <details>
-            <summary>
-              能处理繁体竖排扫描件吗？<svg
-                xmlns="http://www.w3.org/2000/svg"
+          <div class="files">
+            <a
+              href="https://github.com/weiserTelysta/TelystaScribe/releases/download/v0.3.3/TelystaScribe_0.3.3_aarch64.dmg"
+              ><b>macOS</b> Apple Silicon<svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
                 width="18"
                 height="18"
-                viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                stroke-width="1.8"
                 stroke-linecap="round"
                 stroke-linejoin="round"
-                class="lucide lucide-plus"
-                aria-hidden="true"
+                stroke-width="1.7"
               >
-                <path d="M5 12h14"></path>
-                <path d="M12 5v14"></path>
-              </svg>
-            </summary>
-            <p>
-              可以。先试识别几页，核对繁体字、栏序和夹注，再处理全书。出书时可改为横排。
-            </p>
-          </details>
-          <details>
-            <summary>
-              已经有 EPUB 或 Markdown 呢？<svg
-                xmlns="http://www.w3.org/2000/svg"
+                <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></svg></a
+            ><a
+              href="https://github.com/weiserTelysta/TelystaScribe/releases/download/v0.3.3/TelystaScribe_0.3.3_x64.dmg"
+              ><b>macOS</b> Intel<svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
                 width="18"
                 height="18"
-                viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                stroke-width="1.8"
                 stroke-linecap="round"
                 stroke-linejoin="round"
-                class="lucide lucide-plus"
-                aria-hidden="true"
+                stroke-width="1.7"
               >
-                <path d="M5 12h14"></path>
-                <path d="M12 5v14"></path>
-              </svg>
-            </summary>
-            <p>直接导入排版工作台，调整章节、标题和封面，跳过 OCR。</p>
-          </details>
-          <details>
-            <summary>
-              一定要用 AI 吗？<svg
-                xmlns="http://www.w3.org/2000/svg"
+                <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></svg></a
+            ><a
+              href="https://github.com/weiserTelysta/TelystaScribe/releases/download/v0.3.3/TelystaScribe_0.3.3_x64-setup.exe"
+              ><b>Windows</b> x64<svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
                 width="18"
                 height="18"
-                viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                stroke-width="1.8"
                 stroke-linecap="round"
                 stroke-linejoin="round"
-                class="lucide lucide-plus"
-                aria-hidden="true"
+                stroke-width="1.7"
               >
-                <path d="M5 12h14"></path>
-                <path d="M12 5v14"></path>
-              </svg>
-            </summary>
-            <p>
-              校对和排版可以手动完成。使用网络 OCR
-              时，所选页面会发送给你配置的服务商。
-            </p>
-          </details>
-          <details>
-            <summary>
-              怎样下载和使用？<svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                class="lucide lucide-plus"
-                aria-hidden="true"
-              >
-                <path d="M5 12h14"></path>
-                <path d="M12 5v14"></path>
-              </svg>
-            </summary>
-            <p>
-              从 GitHub Releases 下载 Mac 版 DMG 或 Windows
-              安装包。打开书库，导入 PDF 并配置识别服务。
-            </p>
-          </details>
+                <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></svg
+            ></a>
+          </div>
         </div>
       </section>
     </main>
-    <footer id="quickstart">
-      <a class="brand" href="#top"
-        ><img alt="" src="../book.svg" width="34" height="34" />TelystaScribe</a
+    <footer class="wrap" id="quickstart">
+      <span>TelystaScribe</span
+      ><a
+        id="architecture"
+        href="https://github.com/weiserTelysta/TelystaScribe/blob/main/README.zh-CN.md"
+        >使用与构建文档</a
       ><a href="https://github.com/weiserTelysta/TelystaScribe/issues"
-        >反馈问题</a
-      ><a href="https://github.com/weiserTelysta/TelystaScribe/releases/latest"
-        >下载<svg
-          xmlns="http://www.w3.org/2000/svg"
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          class="lucide lucide-arrow-up-right"
-          aria-hidden="true"
-        >
-          <path d="M7 7h10v10"></path>
-          <path d="M7 17 17 7"></path></svg
-      ></a>
+        >反馈问题 ↗</a
+      >
     </footer>
+    <dialog aria-label="客户端截图">
+      <div>
+        <button type="button">关闭 ×</button
+        ><a href="#" target="_blank" rel="noopener">原尺寸查看 ↗</a>
+      </div>
+      <img alt="" />
+    </dialog>
     <script src="../site.js"></script>
   </body>
 </html>
