@@ -63,3 +63,14 @@ To allow TelystaScribe to function both as a **scanned-book OCR workbench** and 
 - **Per-project isolation**: Each book has its own `ocr.lock`. Running OCR on Book B in the background batch queue **does not block** editing or previewing Book A in the foreground.
 - **PDF preview worker**: A single dedicated worker thread processes preview requests using a "latest-request-wins" slot so rapid page flipping never spawns unbounded OS threads or starves PDFium.
 - **Debounced auto-save**: Text edits debounce (600ms) in the frontend and immediately flush on page navigation, project switch, export, or window close.
+
+## Desktop and CLI integration in 0.4.0
+
+The Rust core owns the following operations. The Tauri commands expose them to the React client.
+
+- `ocr.rs` resolves a pinned provider and delegates to the Paddle job scheduler, a vision or HTTP adapter, or a local protocol 1 process. The CLI, desktop, retry queue and isolated page trials share this path. See [the OCR integration guide](ocr-plugins.md). The legacy CLI commands for explicit Paddle jobs remain available.
+- `edition.rs` derives the continuous reading index and manages page edit transactions. The two proofing modes and the drawer share suggestions, source revisions and history. A scan highlight needs a unique region. A change at a page boundary checks both revisions.
+- `restore.rs` manages layout snapshots and portable backups. Existing OCR pages and their effective layouts are sufficient for offline publication. A backup omits the raw job responses and does not resume uncompleted jobs.
+- `reading.rs` provides the section stream for the studio, EPUB, Markdown and print. The print path creates local HTML with embedded images and uses an installed Chromium browser in a temporary profile. EPUB and Markdown do not need a browser, OCR model or API key.
+
+In the desktop IPC, `plugin_settings`, `test_plugin`, and `install_model` manage the local registry. `re_ocr_single_page` stages a candidate and `finish_trial` accepts or archives it. `rebuild_index`, `text_history`, `restore_text`, `layout_history`, and `backup_book` expose indexing and recovery. The frontend uses the typed wrappers in `web/src/lib/api.ts`. UI preferences including keyboard mappings are local to the webview. A portable project carries the book settings and text.

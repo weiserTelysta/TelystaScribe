@@ -2,7 +2,9 @@
 //! OS keyring credential storage, and strictly grounded human-in-the-loop suggestions.
 use crate::project::write_atomic;
 use crate::reading::BlockRoleOverride;
-use crate::review::{Request, ReviewProvider, Suggestion};
+use crate::review::{
+    Request, ReviewProvider, Suggestion, SuggestionCategory, SuggestionConfidence,
+};
 use reqwest::blocking::Client;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
@@ -860,14 +862,290 @@ pub fn extract_json_block(raw: &str) -> Option<&str> {
     }
 }
 
+fn strips_markdown_heading_prefix(original: &str, replacement: &str) -> bool {
+    let orig_trim = original.trim_start();
+    if !orig_trim.starts_with('#') {
+        return false;
+    }
+    let rep_trim = replacement.trim_start();
+    if rep_trim.starts_with('#') {
+        return false;
+    }
+    let orig_body: String = orig_trim
+        .trim_start_matches('#')
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let rep_body: String = rep_trim.chars().filter(|c| !c.is_whitespace()).collect();
+    !orig_body.is_empty() && orig_body == rep_body
+}
+
+fn is_whitespace_only_preference_edit(original: &str, replacement: &str) -> bool {
+    // Allow genuine line-break repairs (where `\n` is removed or added).
+    if original.contains('\n') != replacement.contains('\n') {
+        return false;
+    }
+    let orig_no_ws: String = original.chars().filter(|c| !c.is_whitespace()).collect();
+    let rep_no_ws: String = replacement.chars().filter(|c| !c.is_whitespace()).collect();
+    !orig_no_ws.is_empty() && orig_no_ws == rep_no_ws
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ProofreadGuardContext {
+    /// Known footnote definition keys on this page and adjacent pages (`num:1`, `circ:1`, `cjk:〔一〕`),
+    /// used to cross-validate any AI-suggested footnote superscripts/markers.
+    pub known_footnote_keys: std::collections::BTreeSet<String>,
+    /// True when the AI inspected the scanned page PNG image directly.
+    pub has_vision_image: bool,
+    pub previous_tail: String,
+    pub next_head: String,
+    pub next_revision: Option<String>,
+    pub joins_previous: bool,
+    pub joins_next: bool,
+}
+
+impl ProofreadGuardContext {
+    pub fn from_page_text(text: &str, has_vision_image: bool) -> Self {
+        let mut keys = std::collections::BTreeSet::new();
+        for block in text.split("\n\n").map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some((k, _)) = crate::reading::footnote_def_key(block) {
+                if let Some(n) = k.strip_prefix("circ:") {
+                    keys.insert(format!("num:{n}"));
+                }
+                keys.insert(k);
+            }
+        }
+        Self {
+            known_footnote_keys: keys,
+            has_vision_image,
+            ..Default::default()
+        }
+    }
+
+    pub fn add_footnote_text(&mut self, note: &str) {
+        if let Some((k, _)) = crate::reading::footnote_def_key(note) {
+            if let Some(n) = k.strip_prefix("circ:") {
+                self.known_footnote_keys.insert(format!("num:{n}"));
+            }
+            self.known_footnote_keys.insert(k);
+        }
+    }
+
+    fn has_footnote_key(&self, key: &str) -> bool {
+        if self.known_footnote_keys.contains(key) {
+            return true;
+        }
+        if let Some(n) = key.strip_prefix("circ:") {
+            return self.known_footnote_keys.contains(&format!("num:{n}"));
+        }
+        if let Some(n) = key.strip_prefix("num:") {
+            return self.known_footnote_keys.contains(&format!("circ:{n}"));
+        }
+        false
+    }
+}
+
+fn char_edit_distance(a: &[char], b: &[char]) -> usize {
+    if a.is_empty() {
+        return b.len();
+    }
+    if b.is_empty() {
+        return a.len();
+    }
+    if a.len() > 400 || b.len() > 400 {
+        return a.len().abs_diff(b.len());
+    }
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut curr = vec![0usize; b.len() + 1];
+    for (i, &ac) in a.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, &bc) in b.iter().enumerate() {
+            let cost = usize::from(ac != bc);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b.len()]
+}
+
+fn is_pseudo_latex_repair(original: &str, replacement: &str) -> bool {
+    (original.contains("$$")
+        || original.contains("\\mathrm")
+        || original.contains("\\text")
+        || original.contains("\\begin{array}")
+        || original.contains("\\begin {array}"))
+        && !replacement.contains("\\mathrm")
+        && !replacement.contains("\\begin")
+}
+
+fn is_pure_line_unwrap(original: &str, replacement: &str) -> bool {
+    if !original.contains('\n') {
+        return false;
+    }
+    let a: String = original.chars().filter(|c| !c.is_whitespace()).collect();
+    let b: String = replacement.chars().filter(|c| !c.is_whitespace()).collect();
+    !a.is_empty() && a == b
+}
+
+fn strip_sup_markup(s: &str) -> String {
+    s.replace("<sup>", "")
+        .replace("</sup>", "")
+        .replace("<SUP>", "")
+        .replace("</SUP>", "")
+}
+
+fn ascii_digit_runs(s: &str) -> Vec<String> {
+    let mut runs = Vec::new();
+    let mut cur = String::new();
+    for ch in s.chars() {
+        if ch.is_ascii_digit() {
+            cur.push(ch);
+        } else if !cur.is_empty() {
+            runs.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        runs.push(cur);
+    }
+    runs
+}
+
 pub fn filter_grounded_suggestions(text: &str, suggestions: Vec<Suggestion>) -> Vec<Suggestion> {
-    suggestions
-        .into_iter()
-        .filter(|s| {
-            !s.original.is_empty()
-                && s.replacement != s.original
-                && !s.reason.trim().is_empty()
-                && text.matches(&s.original).count() == 1
+    let ctx = ProofreadGuardContext::from_page_text(text, false);
+    filter_grounded_suggestions_with_context(text, suggestions, &ctx)
+}
+
+pub fn filter_grounded_suggestions_with_context(
+    text: &str,
+    suggestions: Vec<Suggestion>,
+    ctx: &ProofreadGuardContext,
+) -> Vec<Suggestion> {
+    let mut seen=std::collections::HashSet::new();
+    let hash=crate::edition::revision(text);
+    let joined=if ctx.joins_next{format!("{}{}",text.trim_end(),ctx.next_head)}else{String::new()};
+    suggestions.into_iter().filter_map(|mut s|{
+            if s.original.trim().is_empty() || s.reason.trim().is_empty() || !seen.insert(s.original.clone()) {return None;}
+            // Never use anchors supplied by a provider. Bind results to the exact input revisions.
+            let mut a=crate::edition::Anchor{revision:hash.clone(),first:s.original.clone(),..Default::default()};
+            if text.matches(&s.original).count()!=1{
+                let at=joined.find(&s.original)?;
+                let split=text.trim_end().len();
+                if at>=split || at+s.original.len()<=split || joined.matches(&s.original).count()!=1
+                    || s.original.chars().count()!=s.replacement.chars().count(){return None;}
+                let(left,right)=s.original.split_at(split-at);
+                a.first=left.to_owned(); a.second=right.to_owned();a.next_revision=Some(ctx.next_revision.clone()?);
+            }
+            s.anchor=Some(a);
+            if s.category==SuggestionCategory::OcrError && crate::edition::style_change(&s) && s.replacement.chars().count() <= s.original.chars().count()+4 {return None;}
+            // Deterministic Rust safety & anti-hallucination guards:
+            if s.category == SuggestionCategory::OcrError {
+                if s.replacement == s.original {
+                    return None;
+                }
+                // Guard 1: Preserve Markdown `#` heading semantics
+                if strips_markdown_heading_prefix(&s.original, &s.replacement) {
+                    s.category = SuggestionCategory::Structure;
+                    s.confidence = SuggestionConfidence::Low;
+                    s.replacement = s.original.clone();
+                    if !s.reason.contains("结构") {
+                        s.reason = format!(
+                            "{}（保留原始 Markdown 标题标记；若需调整层级请在 EPUB 结构中设置）",
+                            s.reason.trim()
+                        );
+                    }
+                    return Some(s);
+                }
+                // Guard 2: Block whitespace/full-width-space aesthetic edits
+                if is_whitespace_only_preference_edit(&s.original, &s.replacement) {
+                    s.category = SuggestionCategory::Formatting;
+                    s.confidence = SuggestionConfidence::Low;
+                    s.replacement = s.original.clone();
+                    if !s.reason.contains("样式") {
+                        s.reason = format!(
+                            "{}（字距与空格交由 EPUB 样式表控制，不修改原始文字）",
+                            s.reason.trim()
+                        );
+                    }
+                    return Some(s);
+                }
+                // Guard 3: Cross-validate any newly introduced footnote reference against real page footnotes
+                let orig_refs = crate::reading::extract_inline_ref_keys(&s.original);
+                let rep_refs = crate::reading::extract_inline_ref_keys(&s.replacement);
+                let added_refs: Vec<&String> = rep_refs.difference(&orig_refs).collect();
+                let mut verified_fn_restore = false;
+                if !added_refs.is_empty() {
+                    let unverified: Vec<&str> = added_refs
+                        .iter()
+                        .filter(|k| !ctx.has_footnote_key(k))
+                        .map(|k| {
+                            k.strip_prefix("num:")
+                                .or_else(|| k.strip_prefix("circ:"))
+                                .or_else(|| k.strip_prefix("cjk:"))
+                                .unwrap_or(k.as_str())
+                        })
+                        .collect();
+                    if !unverified.is_empty() {
+                        s.category = SuggestionCategory::Uncertain;
+                        s.confidence = SuggestionConfidence::Low;
+                        s.reason = format!(
+                            "【防幻觉拦截】本页及相邻页未发现编号为 {} 的对应注释，疑似捏造注号，请核对原图。原理由：{}",
+                            unverified.join("/"),
+                            s.reason.trim()
+                        );
+                        return Some(s);
+                    }
+                    verified_fn_restore = true;
+                }
+                // Guard 4: Anti-rewrite / anti-fabrication edit-distance & length cap
+                let exempt_structural_repair = is_pseudo_latex_repair(&s.original, &s.replacement)
+                    || is_pure_line_unwrap(&s.original, &s.replacement)
+                    || s.original.contains('\u{FFFD}');
+                if !exempt_structural_repair {
+                    let orig_plain: Vec<char> = strip_sup_markup(&s.original).chars().collect();
+                    let rep_plain: Vec<char> = strip_sup_markup(&s.replacement).chars().collect();
+                    let dist = char_edit_distance(&orig_plain, &rep_plain);
+                    let net_added = rep_plain.len().saturating_sub(orig_plain.len());
+                    let too_wide_rewrite =
+                        dist > 6 && dist * 100 > orig_plain.len().max(1) * 40;
+                    if too_wide_rewrite || net_added > 4 {
+                        s.category = SuggestionCategory::Uncertain;
+                        s.confidence = SuggestionConfidence::Low;
+                        s.reason = format!(
+                            "【防幻觉降级】改动幅度较大或新增字数过多（编辑距离 {dist}），疑似润色或脑补，请对照扫描原图确认。原理由：{}",
+                            s.reason.trim()
+                        );
+                        return Some(s);
+                    }
+                }
+                // Guard 5: Text-only numeric/date mutation gate (prevent guessing years/counts without scan)
+                if !ctx.has_vision_image
+                    && !exempt_structural_repair
+                    && !verified_fn_restore
+                    && ascii_digit_runs(&s.original) != ascii_digit_runs(&s.replacement)
+                {
+                    s.category = SuggestionCategory::Uncertain;
+                    s.confidence = SuggestionConfidence::Low;
+                    s.reason = format!(
+                        "【防幻觉降级】无原图依据时修改数字/年份风险较高，请对照扫描原图或送图复核。原理由：{}",
+                        s.reason.trim()
+                    );
+                    return Some(s);
+                }
+                return Some(s);
+            }
+            // Structure & Formatting suggestions are strictly advisory and never overwrite raw text.
+            if matches!(
+                s.category,
+                SuggestionCategory::Structure | SuggestionCategory::Formatting
+            ) {
+                s.replacement = s.original.clone();
+                return Some(s);
+            }
+            // Uncertain suggestions may carry a tentative replacement or stay advisory (`replacement == original`).
+            if s.replacement.is_empty() {
+                s.replacement = s.original.clone();
+            }
+            Some(s)
         })
         .take(32)
         .collect()
@@ -951,7 +1229,7 @@ pub fn ocr_page_with_custom_http(
 
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    if let Some(key) = read_custom_ocr_key() {
+    if cfg.custom_auth_header != "none" && let Some(key) = read_custom_ocr_key() {
         match cfg.custom_auth_header.as_str() {
             "none" => {}
             "x-api-key" => {
@@ -1034,42 +1312,78 @@ pub fn proofread_page_smart(
     reasons: &[String],
     image_png: Option<&[u8]>,
 ) -> Result<ProofreadOutcome, String> {
+    let ctx = ProofreadGuardContext::from_page_text(text, image_png.is_some());
+    proofread_page_smart_with_context(provider, model, page, text, reasons, image_png, &ctx)
+}
+
+pub fn proofread_page_smart_with_context(
+    provider: &ProviderConfig,
+    model: &str,
+    page: u32,
+    text: &str,
+    reasons: &[String],
+    image_png: Option<&[u8]>,
+    guard_ctx: &ProofreadGuardContext,
+) -> Result<ProofreadOutcome, String> {
     let vision_rule = if image_png.is_some() {
-        "3. 当前已附带本页扫描原图，请结合原图逐字核对疑难处、缺字或误识字，此时 needs_vision 设为 false；"
+        "当前已附带本页扫描原图，请结合原图逐字核对疑难处、缺字或误识字，此时 needs_vision 设为 false。"
     } else {
-        "3. 当前仅提供 OCR 文本（未附带原图）。请先基于文字完成校勘与排版修复；仅当你发现严重乱码、缺字、疑难符号或仅凭上下文无法确认、必须查看扫描原图才能判断的地方时，才将 needs_vision 设为 true，并在 vision_reason 中简明写明需要看图核对的具体位置或原因；"
+        "当前仅提供 OCR 文本（未附带原图）。无法仅凭现有文本确定原文时，将对应建议的 category 设为 \"uncertain\" 并将 needs_vision 设为 true，在 vision_reason 中简明写明需要对照扫描原图核对的位置。"
     };
     let system = format!(
-        "你是严谨的历史文献 OCR 校勘与排版修复助手。原则：\
-1. 绝不改写文风，绝不擅自转换繁简体，绝不凭空增删史料内容；\
-2. 同时处理两类问题：\
-   (a) 校勘纠错：确有把握的 OCR 误识字、专有名词误字、标点错误、注号误识；\
-   (b) 排版修复：清理 PaddleOCR 误输出为 LaTeX 公式的普通文字（如 $$ \\mathrm{{...}} $$、$$ \\begin{{array}}...\\end{{array}} $$、\\text{{...}} 还原为干净正文）、修复段内错乱断行与明显格式错误；\
-{vision_rule}\
-4. 只输出单个 JSON 对象：{{\"needs_vision\":false,\"vision_reason\":null,\"suggestions\":[{{\"original\":\"原文中唯一出现的精确片段\",\"replacement\":\"建议替换为\",\"reason\":\"简明理由\"}}]}}。"
+        "你是一名专业的古籍与现代出版物 OCR 文本校勘人员，而非文章润色人员或排版设计人员。\n\
+核心原则：校勘负责忠实还原原文，结构分析负责理解原文，排版负责呈现原文。\n\
+你的目标是忠实恢复原始出版物的文字内容，严格遵守以下约束：\n\
+1. 仅修复明确的 OCR 错字、漏字、多字、乱码、异常断行，以及 OCR 误输出为伪 LaTeX 公式的普通文字（如 $$ \\mathrm{{...}} $$）。\n\
+2. 绝不擅自润色、改写、删减或补充原文。\n\
+3. 严格保留 Markdown 标题（# / ## / ###）、列表、脚注标记（① / $^{{1}}$ / [^1]）等语义结构标记，绝不删除标题前的 # 符号。\n\
+4. 绝不依据个人排版偏好修改空格、全角/半角空格、字距和标点；书名字距、署名间距等排版样式交由 EPUB 样式表控制，不修改原始文字。\n\
+5. {vision_rule}\n\
+6. 若发现文档结构问题（如扉页外文书名被标成一级章节标题、页眉页码混入正文、脚注混在正文中），仅作为 category=\"structure\" 的独立建议返回，replacement 必须与 original 完全相同，不直接修改正文。\n\
+7. 没有明确 OCR 错误时，直接返回空数组 \"suggestions\":[]。宁缺毋滥，不要为了表现自己在工作而刻意寻找可改之处。\n\
+8. 严格保留繁简字、异体字、专名旧译及原书使用的历史语言习惯；未对照原图时切勿臆改年份、数字或专有名词。\n\
+只输出单个 JSON 对象：\n\
+{{\"needs_vision\":false,\"vision_reason\":null,\"suggestions\":[{{\"original\":\"原文中唯一出现的精确片段\",\"replacement\":\"建议替换为（structure/formatting 仅作提示时与 original 相同）\",\"reason\":\"简明理由\",\"category\":\"ocr_error|structure|formatting|uncertain\",\"confidence\":\"high|medium|low\"}}]}}"
     );
     let hints = if reasons.is_empty() {
-        "全面检查错字、标点与 OCR 排版/伪公式问题".to_owned()
+        "仅检查明确的 OCR 错字、漏字、乱码与异常断行；无明确错误请返回空列表".to_owned()
     } else {
         reasons.join("；")
     };
+    let start=if guard_ctx.joins_previous {text.trim_start().chars().take(160).collect::<String>()}else{String::new()};
+    let end=if guard_ctx.joins_next{text.trim_end().chars().rev().take(160).collect::<String>().chars().rev().collect::<String>()}else{String::new()};
+    let before=if guard_ctx.joins_previous{format!("{}{}",guard_ctx.previous_tail,start)}else{guard_ctx.previous_tail.clone()};
+    let after=if guard_ctx.joins_next{format!("{}{}",end,guard_ctx.next_head)}else{guard_ctx.next_head.clone()};
     let user = format!(
-        "原第 {page} 页（提示：{hints}）。\n\n请只返回 JSON 对象：\n\n{text}"
+        "原第 {page} 页（提示：{hints}）。上文及接续句：{before}\n下文及接续句：{after}\n上下文只用于消歧。仅检查起始于本页的错误。跨页错字仅在下页与本页相接时使用拼接后的连续原文，禁止把跨页断词判成缺字。不要缩短作者的用语，例如不得将注意力改为注意。只返回 JSON。\n本页：\n{text}"
     );
     let raw = chat_complete(provider, model, &system, &user, image_png)?;
     let json_str = extract_json_block(&raw).ok_or("AI 返回结果不是有效的 JSON 格式。")?;
-    if let Ok(mut outcome) = serde_json::from_str::<ProofreadOutcome>(json_str) {
-        outcome.suggestions = filter_grounded_suggestions(text, outcome.suggestions);
-        return Ok(outcome);
+    let mut outcome = if let Ok(parsed) = serde_json::from_str::<ProofreadOutcome>(json_str) {
+        parsed
+    } else {
+        let parsed: Vec<Suggestion> =
+            serde_json::from_str(json_str).map_err(|_| "AI 返回的校勘建议字段不完整。")?;
+        ProofreadOutcome {
+            suggestions: parsed,
+            needs_vision: false,
+            vision_reason: None,
+        }
+    };
+    outcome.suggestions =
+        filter_grounded_suggestions_with_context(text, outcome.suggestions, guard_ctx);
+    // If any suggestion triggered a text-only anti-hallucination downgrade, request vision verification.
+    if !guard_ctx.has_vision_image
+        && !outcome.needs_vision
+        && outcome
+            .suggestions
+            .iter()
+            .any(|s| s.reason.starts_with("【防幻觉"))
+    {
+        outcome.needs_vision = true;
+        outcome.vision_reason = Some("存在高风险改动（数字/大幅改写/疑似注号），建议对照扫描原图复核".into());
     }
-    // Fallback if model returned a bare array of suggestions
-    let parsed: Vec<Suggestion> =
-        serde_json::from_str(json_str).map_err(|_| "AI 返回的校勘建议字段不完整。")?;
-    Ok(ProofreadOutcome {
-        suggestions: filter_grounded_suggestions(text, parsed),
-        needs_vision: false,
-        vision_reason: None,
-    })
+    Ok(outcome)
 }
 
 pub fn proofread_page(
@@ -1088,17 +1402,22 @@ pub fn suggest_structure(
     model: &str,
     blocks: &[(String, String)],
 ) -> Result<Vec<StructureSuggestion>, String> {
-    let system = "你是专业 EPUB 3 历史文献排版设计师。根据输入的段落块列表，识别需要调整的标题层级、块级语义角色、对齐方式、缩进或分页。\
-role 允许值：heading1, heading2, heading3, paragraph, quote, verse, note, caption, ignore。\
-align 允许值：null, \"left\", \"center\", \"right\"（扉页/书名/居中咒语或铭文用 center）。\
-no_indent：扉页/引文/署名/外文行可设为 true；page_break_before：扉页后或大章前可设为 true；split_chapter_before：应在块前拆新章时设为 true。\
-仅输出确实需要调整的块，只返回 JSON 数组：\
-[{\"block_key\":\"原样key\",\"role\":\"...\",\"align\":null,\"no_indent\":false,\"page_break_before\":false,\"split_chapter_before\":false,\"reason\":\"简明理由\"}]。";
+    let system = "你是专业的图书语义结构分析专家（不修改原文文字，仅标注文档语义结构与 EPUB 角色）。\n\
+根据输入的候选段落块列表，识别封面、扉页、丛书名、外文书名、序言、目录、多级章节（H1/H2/H3）、正文、引文、诗行、脚注/译注、图注，以及残留页眉与页码。\n\
+规则：\n\
+1. 扉页中的外文书名、主书名、丛书名、作者/译者/出版社行，不应作为正文一级章节进入主目录：可设为 paragraph + align:\"center\" + no_indent:true。\n\
+2. 明确的页眉、单行页码（如纯数字或每页重复的书名/章名页眉）设为 role:\"ignore\"。\n\
+3. 明确的卷/编/部/序言/附录/目录设为 heading1，章/篇设为 heading2，节设为 heading3，必要时设 split_chapter_before:true。\n\
+4. 混入正文中的脚注/译注段落设为 role:\"note\"。\n\
+5. role 允许值：heading1, heading2, heading3, paragraph, quote, verse, note, caption, ignore。\n\
+6. align 允许值：null, \"left\", \"center\", \"right\"。\n\
+7. 仅输出确实需要调整的块；若结构已合理则返回空数组 []。\n\
+只返回 JSON 数组：[{\"block_key\":\"原样key\",\"role\":\"...\",\"align\":null,\"no_indent\":false,\"page_break_before\":false,\"split_chapter_before\":false,\"reason\":\"简明理由\"}]。";
     let mut listing = String::new();
-    for (key, preview) in blocks.iter().take(120) {
+    for (key, preview) in blocks.iter().take(180) {
         listing.push_str(&format!("[{key}] {preview}\n"));
     }
-    let user = format!("请分析以下段落块并仅返回 JSON 数组：\n\n{listing}");
+    let user = format!("请分析以下书稿候选段落块的语义结构并仅返回 JSON 数组：\n\n{listing}");
     let raw = chat_complete(provider, model, system, &user, None)?;
     let json_str = extract_json_block(&raw).ok_or("AI 返回的结构建议不是有效 JSON。")?;
     let parsed: Vec<StructureSuggestion> =
@@ -1241,24 +1560,159 @@ mod tests {
         let text = "繁注：史记云，史记亦载。";
         let input = vec![
             Suggestion {
+                anchor:None,
                 original: "繁注".into(),
                 replacement: "集注".into(),
                 reason: "误识".into(),
+                category: SuggestionCategory::OcrError,
+                confidence: SuggestionConfidence::High,
             },
             Suggestion {
+                anchor:None,
                 original: "史记".into(), // appears twice -> ambiguous -> rejected
                 replacement: "史記".into(),
                 reason: "繁体".into(),
+                category: SuggestionCategory::OcrError,
+                confidence: SuggestionConfidence::Medium,
             },
             Suggestion {
+                anchor:None,
                 original: "不存在".into(),
                 replacement: "有".into(),
                 reason: "幻觉".into(),
+                category: SuggestionCategory::OcrError,
+                confidence: SuggestionConfidence::High,
             },
         ];
         let kept = filter_grounded_suggestions(text, input);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].original, "繁注");
+    }
+
+    #[test]
+    fn guards_block_heading_stripping_and_spacing_preferences_as_advisory() {
+        let text = "# SECRET HISTORY\n\n# 秘 史\n\n〔东罗马〕普罗柯此 著\n\n吴舒屏 吕丽蓉 译";
+        let input = vec![
+            Suggestion {
+                anchor:None,
+                original: "# SECRET HISTORY".into(),
+                replacement: "SECRET HISTORY".into(),
+                reason: "去除标题符号".into(),
+                category: SuggestionCategory::OcrError,
+                confidence: SuggestionConfidence::High,
+            },
+            Suggestion {
+                anchor:None,
+                original: "吴舒屏 吕丽蓉 译".into(),
+                replacement: "吴舒屏　吕丽蓉　译".into(),
+                reason: "统一全角空格".into(),
+                category: SuggestionCategory::OcrError,
+                confidence: SuggestionConfidence::Medium,
+            },
+            Suggestion {
+                anchor:None,
+                original: "普罗柯此 著".into(),
+                replacement: "普罗柯比 著".into(),
+                reason: "OCR 错字：此->比".into(),
+                category: SuggestionCategory::OcrError,
+                confidence: SuggestionConfidence::High,
+            },
+        ];
+        let kept = filter_grounded_suggestions(text, input);
+        assert_eq!(kept.len(), 3);
+        // Heading stripping downgraded to non-mutating Structure advisory
+        assert_eq!(kept[0].category, SuggestionCategory::Structure);
+        assert_eq!(kept[0].replacement, kept[0].original);
+        // Spacing preference downgraded to non-mutating Formatting advisory
+        assert_eq!(kept[1].category, SuggestionCategory::Formatting);
+        assert_eq!(kept[1].replacement, kept[1].original);
+        // Genuine OCR typo preserved as High-confidence OcrError
+        assert_eq!(kept[2].category, SuggestionCategory::OcrError);
+        assert_eq!(kept[2].confidence, SuggestionConfidence::High);
+        assert_eq!(kept[2].replacement, "普罗柯比 著");
+    }
+
+    #[test]
+    fn anti_hallucination_guards_block_rewrites_and_phantom_footnotes() {
+        let text = "查士丁尼于公元527年即位1，随即展开了漫长战争。他于544年发动攻势。\n\n1 查士丁尼一世（483—565）。";
+        let ctx = ProofreadGuardContext::from_page_text(text, false);
+        let input = vec![
+            // 1. Valid restoration of bare digit `1` -> `<sup>1</sup>` backed by real footnote `1`
+            Suggestion {
+                anchor:None,
+                original: "即位1，".into(),
+                replacement: "即位<sup>1</sup>，".into(),
+                reason: "正文注号 1 漏标上标".into(),
+                category: SuggestionCategory::OcrError,
+                confidence: SuggestionConfidence::High,
+            },
+            // 2. Phantom hallucinated footnote `<sup>9</sup>` (no footnote 9 exists!)
+            Suggestion {
+                anchor:None,
+                original: "漫长战争。".into(),
+                replacement: "漫长战争<sup>9</sup>。".into(),
+                reason: "补充注释9".into(),
+                category: SuggestionCategory::OcrError,
+                confidence: SuggestionConfidence::High,
+            },
+            // 3. Hallucinated rewrite / fabrication adding many words
+            Suggestion {
+                anchor:None,
+                original: "随即展开了漫长战争".into(),
+                replacement: "随后便迅速组织精锐部队全面展开了极其艰苦的漫长收复战争".into(),
+                reason: "使语句更通顺完整".into(),
+                category: SuggestionCategory::OcrError,
+                confidence: SuggestionConfidence::High,
+            },
+            // 4. Text-only unsupported year mutation (544 -> 548 without scan image)
+            Suggestion {
+                anchor:None,
+                original: "他于544年发动攻势".into(),
+                replacement: "他于548年发动攻势".into(),
+                reason: "史实应为548年".into(),
+                category: SuggestionCategory::OcrError,
+                confidence: SuggestionConfidence::High,
+            },
+        ];
+
+        let kept = filter_grounded_suggestions_with_context(text, input, &ctx);
+        assert_eq!(kept.len(), 4);
+
+        // Verified footnote 1 restoration stays High-confidence OcrError
+        assert_eq!(kept[0].category, SuggestionCategory::OcrError);
+        assert_eq!(kept[0].confidence, SuggestionConfidence::High);
+
+        // Phantom footnote 9 blocked -> Uncertain + Low
+        assert_eq!(kept[1].category, SuggestionCategory::Uncertain);
+        assert_eq!(kept[1].confidence, SuggestionConfidence::Low);
+        assert!(kept[1].reason.contains("防幻觉拦截"), "{}", kept[1].reason);
+
+        // Wide rewrite / fabrication blocked -> Uncertain + Low
+        assert_eq!(kept[2].category, SuggestionCategory::Uncertain);
+        assert_eq!(kept[2].confidence, SuggestionConfidence::Low);
+        assert!(kept[2].reason.contains("防幻觉降级"), "{}", kept[2].reason);
+
+        // Text-only numeric mutation blocked -> Uncertain + Low
+        assert_eq!(kept[3].category, SuggestionCategory::Uncertain);
+        assert_eq!(kept[3].confidence, SuggestionConfidence::Low);
+        assert!(kept[3].reason.contains("防幻觉降级"), "{}", kept[3].reason);
+
+        // With scanned vision image provided, numeric correction is permitted
+        let mut vis_ctx = ctx.clone();
+        vis_ctx.has_vision_image = true;
+        let vis_kept = filter_grounded_suggestions_with_context(
+            text,
+            vec![Suggestion {
+                anchor:None,
+                original: "他于544年发动攻势".into(),
+                replacement: "他于548年发动攻势".into(),
+                reason: "原图清晰印刷为548年".into(),
+                category: SuggestionCategory::OcrError,
+                confidence: SuggestionConfidence::High,
+            }],
+            &vis_ctx,
+        );
+        assert_eq!(vis_kept[0].category, SuggestionCategory::OcrError);
     }
 
     #[test]

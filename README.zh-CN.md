@@ -4,7 +4,7 @@
 
 **把扫描 PDF 做成能检索、能跳转的中文电子书。** TelystaScribe 在同一个桌面工作台里提供 OCR、原页对照校对和 EPUB 3 排版。也可以从已有 Markdown 或 EPUB 开始。
 
-[下载桌面版](https://github.com/weiserTelysta/TelystaScribe/releases) · [试用横竖排与校对演示](https://weisertelysta.github.io/TelystaScribe/zh/#mockReader) · [English website](https://weisertelysta.github.io/TelystaScribe/)
+[下载桌面版](https://github.com/weiserTelysta/TelystaScribe/releases) · [查看校对与横竖排界面](https://weisertelysta.github.io/TelystaScribe/zh/#mockReader) · [English website](https://weisertelysta.github.io/TelystaScribe/)
 
 ## 第一次校对一本书
 
@@ -12,7 +12,7 @@
 2. 对照原图复核人名、异体字和注文。遇到断句时读完相邻两页，再决定是否接段。AI 建议可以逐条取舍。
 3. 按章节预览，检查目录、脚注和诗行。根据阅读习惯选择横排或竖排，再导出 EPUB 3 或分章 Markdown。
 
-**开发版预览**　0.4.x 增加本地 OCR 插件、普通与集中校对、快捷键和备份恢复。公开安装包的功能以发布说明为准。
+**macOS v0.4.2** 新增本地 OCR 插件、普通与集中校对、可自定义快捷键、项目备份与文字 PDF 导出。Apple 芯片与 Intel 安装包见 [v0.4.2 发布页](https://github.com/weiserTelysta/TelystaScribe/releases/tag/v0.4.2)。Windows 实机验证待完成，目前提供 v0.3.3。
 
 ## 核心能力
 

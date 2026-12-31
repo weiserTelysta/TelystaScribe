@@ -27,6 +27,7 @@ pub struct Task {
     pub done: u32,
     pub direction: Direction,
     pub status: Status,
+    #[serde(default)] pub engine:Option<crate::ocr::Selection>,
     key: String,
 }
 
@@ -48,6 +49,7 @@ impl Task {
             done: book.completed_pages(),
             direction,
             status: Status::Waiting,
+            engine:crate::ocr::pinned(book).ok().flatten(),
             key: selection_key(book),
         }
     }
@@ -68,8 +70,9 @@ impl Task {
             return Ok(None);
         }
         if book.completed_pages() < self.total {
-            let token = credential().ok();
-            if book.run_ocr(token.as_deref(), limit, paused, &report)? == scheduler::Outcome::Paused
+            let data=project::default_data_dir()?;
+            let choice=match &self.engine { Some(c)=>c.clone(),None=>crate::ocr::choose(&data,&book,None)? };
+            if crate::ocr::run(&book,&data,&choice,limit,paused,credential,&report)? == scheduler::Outcome::Paused
             {
                 return Ok(None);
             }

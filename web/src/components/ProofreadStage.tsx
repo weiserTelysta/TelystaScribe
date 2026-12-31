@@ -1,3 +1,6 @@
+import { previewLinks } from "../lib/previewLinks";
+import {InlineReview,pageMarks,PageTools,type Mark} from "./InlineReview";
+import {binding,preference} from "./EngineSettings";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -13,7 +16,6 @@ import {
   Maximize2,
   PanelLeftClose,
   PanelLeftOpen,
-  RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
@@ -44,14 +46,21 @@ interface SpotlightTarget {
   seq: number;
 }
 
+interface JumpTarget {
+  page: number;
+  text?: string;
+  seq: number;
+}
+
 interface Props {
   project: ProjectDetail;
   active?: boolean;
-  initialPage?: number;
+  jumpTarget?: JumpTarget | null;
   reloadNonce?: number;
   spotlight?: SpotlightTarget | null;
   onClearSpotlight?: () => void;
   onActivePageChange?: (page: number) => void;
+  onContentEdited?: () => void;
   onOpenAiDrawer?: () => void;
   onReviewStateChange: (state: ReviewState) => void;
   onNotify: (msg: string, isError?: boolean) => void;
@@ -71,20 +80,21 @@ const READER_THEMES: Record<
 export function ProofreadStage({
   project,
   active = true,
-  initialPage,
+  jumpTarget = null,
   reloadNonce = 0,
   spotlight = null,
   onClearSpotlight,
   onActivePageChange,
+  onContentEdited,
   onOpenAiDrawer,
   onReviewStateChange,
   onNotify,
 }: Props) {
-  const { tr } = useLocale();
+  const { tr, locale } = useLocale();
   const [scanRetrySeq, setScanRetrySeq] = useState(0);
   const pages = project.pages;
   const [pageIdx, setPageIdx] = useState(() => {
-    const target = initialPage ?? project.view.page;
+    const target = jumpTarget?.page ?? project.view.page;
     const found = pages.indexOf(target);
     return found >= 0 ? found : 0;
   });
@@ -118,9 +128,9 @@ export function ProofreadStage({
   const [showOriginalDiff, setShowOriginalDiff] = useState(false);
 
   // Right pane display mode: raw source / reader preview / split edit+reader
-  const [rightMode, setRightMode] = useState<"edit" | "reader" | "both">("both");
+  const [rightMode, setRightMode] = useState<"edit" | "reader" | "both">("edit");
   const [readerVertical, setReaderVertical] = useState(project.view.vertical);
-  const [readerTheme, setReaderTheme] = useState<ReaderTheme>("paper");
+  const [readerTheme, setReaderTheme] = useState<ReaderTheme>(()=>preference("theme","paper") as ReaderTheme);
   const [readerFontScale, setReaderFontScale] = useState(100);
   const [pageReaderPreview, setPageReaderPreview] = useState<CompiledPreview | null>(
     null
@@ -185,33 +195,58 @@ export function ProofreadStage({
   currentPageRef.current = currentPage;
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const pendingScrollTextRef = useRef<string | null>(null);
+  const prevActiveRef = useRef<boolean>(active);
+  const [activeReloadTick, setActiveReloadTick] = useState(0);
+
   useEffect(() => {
     setReviewState(project.review_state);
   }, [project.review_state]);
 
   useEffect(() => {
-    if (initialPage !== undefined) {
-      const idx = pages.indexOf(initialPage);
-      if (idx >= 0) setPageIdx(idx);
+    if (!jumpTarget) return;
+    const idx = pages.indexOf(jumpTarget.page);
+    if (jumpTarget.text) {
+      pendingScrollTextRef.current = jumpTarget.text;
     }
-  }, [initialPage, pages]);
+    if (idx >= 0) {
+      void flushSave().then(ok=>{if(ok)setPageIdx(idx);});
+    }
+  }, [jumpTarget, pages]);
 
   const flushSave = useCallback(async () => {
     if (saveTimerRef.current) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    if (!dirtyRef.current) return;
+    if (!dirtyRef.current) return true;
+    const n=currentPageRef.current;
+    const value=latestTextRef.current;
     setSaving(true);
     try {
-      await api.savePageText(project.root, currentPageRef.current, latestTextRef.current);
-      setDirty(false);
+      await api.savePageText(project.root,n,value);
+      if(n===currentPageRef.current&&value===latestTextRef.current){dirtyRef.current=false;setDirty(false);}
+      onContentEdited?.();
+      return true;
     } catch (e) {
       onNotify(`保存失败：${e}`, true);
+      return false;
     } finally {
       setSaving(false);
     }
-  }, [project.root, onNotify]);
+  }, [project.root, onNotify, onContentEdited]);
+
+  // Flush unsaved edits immediately when switching away from Proofread,
+  // and trigger a cancellation-safe reload when returning from EPUB Studio.
+  useEffect(() => {
+    const wasActive = prevActiveRef.current;
+    prevActiveRef.current = active;
+    if (wasActive && !active) {
+      void flushSave();
+    } else if (!wasActive && active && !dirtyRef.current) {
+      setActiveReloadTick((n) => n + 1);
+    }
+  }, [active, flushSave]);
 
   // Compile live single-page reader preview whenever page or text changes
   const refreshReaderPreview = useCallback(
@@ -248,7 +283,7 @@ export function ProofreadStage({
     return () => {
       alive = false;
     };
-  }, [project.root, currentPage, onNotify, refreshReaderPreview]);
+  }, [project.root, currentPage, activeReloadTick, onNotify, refreshReaderPreview]);
 
   // Load PDF scan preview ONLY when ProofreadStage is visible; prefetch next page strictly AFTER active page resolves
   useEffect(() => {
@@ -316,8 +351,37 @@ export function ProofreadStage({
   }, [active, project.root, project.source_kind, currentPage, pageIdx, pages, scanRetrySeq]);
 
   useEffect(() => {
-    onActivePageChange?.(currentPage);
-  }, [currentPage, onActivePageChange]);
+    if (active) {
+      onActivePageChange?.(currentPage);
+    }
+  }, [active, currentPage, onActivePageChange]);
+
+  // Scroll editor & reader preview to synced snippet when switching back from EPUB Studio
+  useEffect(() => {
+    if (!active || !pendingScrollTextRef.current || !draftText) return;
+    const snippet = pendingScrollTextRef.current.trim().slice(0, 28);
+    if (!snippet) {
+      pendingScrollTextRef.current = null;
+      return;
+    }
+    const idx = draftText.indexOf(snippet);
+    if (idx >= 0) {
+      pendingScrollTextRef.current = null;
+      const lineNo = draftText.slice(0, idx).split("\n").length;
+      setSpotlightLine(lineNo);
+      const ta = textareaRef.current;
+      if (ta) {
+        ta.scrollTo({
+          top: Math.max(0, (lineNo - 4) * 28),
+          behavior: "smooth",
+        });
+      }
+      const win = readerIframeRef.current?.contentWindow;
+      if (win) {
+        win.postMessage({ type: "ts-spotlight", text: snippet }, "*");
+      }
+    }
+  }, [active, draftText, currentPage]);
 
   // Reload current page text when AI Assistant applies edits externally
   useEffect(() => {
@@ -353,6 +417,7 @@ export function ProofreadStage({
       setSpotlightLine(lineNo);
       const ta = textareaRef.current;
       if (ta) {
+        ta.setSelectionRange(idx,idx+spotlight.original.length);
         const lineHeightPx = 28;
         ta.scrollTo({
           top: Math.max(0, (lineNo - 4) * lineHeightPx),
@@ -381,8 +446,7 @@ export function ProofreadStage({
   const navigateToIndex = useCallback(
     async (nextIdx: number) => {
       if (nextIdx < 0 || nextIdx >= pages.length || nextIdx === pageIdx) return;
-      await flushSave();
-      setPageIdx(nextIdx);
+      if(await flushSave())setPageIdx(nextIdx);
     },
     [flushSave, pageIdx, pages.length]
   );
@@ -426,6 +490,7 @@ export function ProofreadStage({
   );
 
   const handleTextChange = (val: string) => {
+    latestTextRef.current=val;dirtyRef.current=true;
     setDraftText(val);
     setDirty(true);
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
@@ -555,9 +620,116 @@ export function ProofreadStage({
     }
   };
 
+  const prefKey="scribe.mode."+project.root;
+  const [focusMode,setFocusMode]=useState(()=>localStorage.getItem(prefKey)==="focus"||(!localStorage.getItem(prefKey)&&preference("review","normal")==="focus"));
+  const [picked,pick]=useState("");
+  const [manual,setManual]=useState(false);
+  const marks=useMemo(()=>pageMarks(reviewState,currentPage,draftText),[reviewState,currentPage,draftText]);
+  const selected=marks.find(m=>m.key===picked);
+  const [committing,setCommitting]=useState(false);
+  const useInline=marks.length>0&&!manual;
+  const reload=(r?:ReviewState)=>{
+    if(r){setReviewState(r);onReviewStateChange(r);}
+    setActiveReloadTick(n=>n+1);onContentEdited?.();
+  };
+  useEffect(()=>{
+    setManual(false);pick("");
+    if(scanScrollRef.current)scanScrollRef.current.scrollTo(0,0);
+    if(textareaRef.current)textareaRef.current.scrollTop=0;
+  },[currentPage]);
+  useEffect(()=>{
+    const el=scanScrollRef.current;
+    if(!el||!active)return;
+    const scale=(e:WheelEvent)=>{
+      if(!e.ctrlKey&&!e.metaKey)return;
+      e.preventDefault();
+      const r=el.getBoundingClientRect();
+      const x=e.clientX-r.left,y=e.clientY-r.top;
+      const next=Math.min(3,Math.max(.5,zoom+(e.deltaY<0?.15:-.15)));
+      const px=(el.scrollLeft+x-16)*next/zoom,py=(el.scrollTop+y-16)*next/zoom;
+      setZoom(next);
+      requestAnimationFrame(()=>el.scrollTo(px+16-x,py+16-y));
+    };
+    el.addEventListener("wheel",scale,{passive:false});
+    return ()=>el.removeEventListener("wheel",scale);
+  },[active,zoom,scanCollapsed]);
+  useEffect(()=>{
+    const refresh=()=>{setReaderTheme(preference("theme","paper") as ReaderTheme);setFocusMode((localStorage.getItem(prefKey)??preference("review","normal"))==="focus");};
+    window.addEventListener("scribe-settings",refresh);return ()=>window.removeEventListener("scribe-settings",refresh);
+  },[prefKey]);
+  useEffect(()=>{
+    if(spotlight?.page!==currentPage||payload?.page!==currentPage)return;
+    const hit=marks.find(m=>m.s.original===spotlight.original&&m.s.replacement===spotlight.replacement);
+    if(hit){setManual(false);setRightMode(v=>v==="reader"?"edit":v);pick(hit.key);}
+  },[spotlight?.seq,currentPage,payload?.page,marks.length]);
+  const matching=selected&&payload?.page===currentPage?payload?.regions?.filter(r=>r.text.includes(selected.old)&&r.text.split(selected.old).length===2):[];
+  const area=matching?.length===1?matching[0].bounds:null;
+  const boxRef=useRef<HTMLSpanElement>(null);
+  useEffect(()=>{boxRef.current?.scrollIntoView({block:"center",inline:"center"});},[selected?.key,previewUrl,zoom]);
+  const decide=async(m:Mark,accept:boolean)=>{
+    if(committing||dirty||payload?.page!==currentPage)return;
+    setCommitting(true);
+    try{
+      const remaining=(reviewState.ai_suggestions?.[String(m.page)]??[]).filter(s=>s!==m.s);
+      const next=accept?(await api.applyAiSuggestionsBatch(project.root,[[m.page,m.s]]))[2]:await api.savePageAiSuggestions(project.root,m.page,remaining);
+      const idx=marks.indexOf(m);
+      pick(marks[idx+1]?.key??marks[idx-1]?.key??"");
+      onClearSpotlight?.();
+      if(accept)reload(next);else{setReviewState(next);onReviewStateChange(next);}
+    }catch(e){onNotify(String(e),true);}finally{setCommitting(false);}
+  };
+  const undo=async(redo=false)=>{
+    if(dirty||committing)return;
+    try{
+      reload(await api.restoreText(project.root,"",redo?"redo":"undo",currentPage));
+    }catch(e){onNotify(String(e),true);}
+  };
+  const edge=useRef({at:0,motion:0,lock:0});
+  const wheel=(e:React.WheelEvent<HTMLElement>)=>{
+    if(e.ctrlKey||e.metaKey||preference("wheel","yes")!=="yes"||Math.abs(e.deltaY)<=Math.abs(e.deltaX))return;
+    const el=e.currentTarget,now=performance.now(),w=edge.current;
+    if(now<w.lock)return;
+    if(e.deltaY>0?el.scrollHeight-el.scrollTop-el.clientHeight>2:el.scrollTop>2){w.motion=0;return;}
+    if(now-w.at>450||w.motion*e.deltaY<0)w.motion=0;
+    w.at=now;w.motion+=e.deltaY*(e.deltaMode===1?16:1);
+    if(Math.abs(w.motion)>125){
+      w.motion=0;w.lock=now+700;void navigateToIndex(pageIdx+Math.sign(e.deltaY));
+    }
+  };
+  const moveMark=(dir:number)=>{
+    const i=selected?marks.indexOf(selected)+dir:dir>0?0:marks.length-1;
+    if(marks[i]){pick(marks[i].key);setManual(false);if(rightMode==="reader")setRightMode("edit");}
+    else{
+      const list=dir>0?pages.slice(pageIdx+1):pages.slice(0,pageIdx).reverse();
+      const next=list.find(n=>reviewState.ai_suggestions?.[String(n)]?.length);
+      if(next)void navigateToPage(next);else onNotify("已到本书疑点边界");
+    }
+  };
+  useEffect(()=>{
+    const key=(e:KeyboardEvent)=>{
+      const el=e.target as HTMLElement;
+      if(!active||lightboxOpen||e.isComposing||e.defaultPrevented||el.closest("input,textarea,select,[contenteditable=true],dialog")||document.querySelector('dialog[open],[aria-modal="true"]'))return;
+      const keys=preference("keys","jk");
+      if(e.ctrlKey||e.metaKey){
+        if(e.key.toLowerCase()==="z"){e.preventDefault();void undo(e.shiftKey);}
+        return;
+      }
+      if(e.altKey)return;
+      if(e.key===binding("next")||e.key===binding("previous")){e.preventDefault();void navigateToIndex(pageIdx+(e.key===binding("next")?1:-1));return;}
+      if(keys==="off")return;
+      if(e.key==="ArrowDown"||e.key==="ArrowUp"||(keys==="jk"&&[binding("forward"),binding("back")].includes(e.key))){
+        e.preventDefault();moveMark(["ArrowDown",binding("forward")].includes(e.key)?1:-1);
+      }else if(selected&&e.key==="Escape"){pick("");onClearSpotlight?.();}
+      else if(selected&&!el.closest("button")&&!e.repeat&&[binding("yes"),binding("no")].includes(e.key)){
+        e.preventDefault();void decide(selected,e.key===binding("yes"));
+      }
+    };
+    window.addEventListener("keydown",key,true);return ()=>window.removeEventListener("keydown",key,true);
+  });
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!active || lightboxOpen || document.querySelector('dialog[open],[aria-modal="true"]') || e.defaultPrevented || e.isComposing || (e.target as HTMLElement).closest("input,textarea,select,[contenteditable=true]")) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key === "ArrowLeft") {
         e.preventDefault();
@@ -580,7 +752,43 @@ export function ProofreadStage({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [pageIdx, navigateToIndex, flushSave, payload]);
+  }, [active,lightboxOpen,pageIdx, navigateToIndex, flushSave, payload]);
+
+  const runRustUnwrap = async (wholeBook: boolean) => {
+    setShowHygiene(false);
+    try {
+      await flushSave();
+      const [pagesChanged, merges] = await api.unwrapBrokenParagraphs(
+        project.root,
+        wholeBook ? null : currentPage
+      );
+      if (merges === 0) {
+        onNotify(
+          wholeBook
+            ? "全书未发现可安全合并的 OCR 异常断行。"
+            : "本页未发现可安全合并的 OCR 异常断行。"
+        );
+        return;
+      }
+      if (!wholeBook) {
+        setHygieneUndo(draftText);
+      }
+      const refreshed = await api.loadPageData(project.root, currentPage);
+      setPayload(refreshed);
+      const val = refreshed.text ?? "";
+      setDraftText(val);
+      setDirty(false);
+      void refreshReaderPreview(currentPage, val);
+      onContentEdited?.();
+      onNotify(
+        wholeBook
+          ? `全书断行修复完成：共合并 ${merges} 处异常断行（更新 ${pagesChanged} 页）。`
+          : `本页断行修复完成：共合并 ${merges} 处异常断行。`
+      );
+    } catch (e) {
+      onNotify(String(e), true);
+    }
+  };
 
   const runHygiene = (
     mode:
@@ -714,6 +922,7 @@ mark.ts-ai-hit {
 <body>
 <main>${pageReaderPreview.body_html || "<p style='opacity:.5'>（本页暂无可预览内容）</p>"}</main>
 <script>
+${previewLinks(locale === "en")}
 var dimTimer = null;
 function clearHit() {
   var main = document.querySelector("main");
@@ -793,14 +1002,14 @@ window.addEventListener("message", function(ev) {
 </script>
 </body>
 </html>`;
-  }, [pageReaderPreview, readerTheme, readerVertical, readerFontScale]);
+  }, [locale, pageReaderPreview, readerTheme, readerVertical, readerFontScale]);
 
   const autoJoinText =
     payload?.auto_join === true
-      ? "自动接段（当前判定：接上一段）"
+      ? tr("自动接段（当前判定：接上一段）", "Auto (join)")
       : payload?.auto_join === false
-        ? "自动接段（当前判定：另起一段）"
-        : "自动接段";
+        ? tr("自动接段（当前判定：另起一段）", "Auto (separate)")
+        : tr("自动接段", "Auto");
 
   const filteredPages = useMemo(() => {
     if (filterMode === "suspect") {
@@ -815,7 +1024,7 @@ window.addEventListener("message", function(ev) {
   }, [filterMode, pages, reviewState]);
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-[#f4f6f2]">
+    <div data-paper={readerTheme} className="flex h-full flex-col overflow-hidden bg-[#f4f6f2]">
       {/* Top proofreading utility bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#d5dfd8] bg-[#fafbf8] px-4 py-2 text-xs">
         <div className="flex items-center gap-1.5">
@@ -823,7 +1032,7 @@ window.addEventListener("message", function(ev) {
             disabled={pageIdx <= 0}
             onClick={() => navigateToIndex(pageIdx - 1)}
             className="rounded border border-[#c6d4cb] bg-white p-1 hover:bg-[#edf3ee] disabled:opacity-40"
-            title="上一页 (⌘/Ctrl + ←)"
+            title={tr("上一页 (⌘/Ctrl + ←)", "Previous page (⌘/Ctrl + ←)")}
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
@@ -851,7 +1060,7 @@ window.addEventListener("message", function(ev) {
             disabled={pageIdx >= pages.length - 1}
             onClick={() => navigateToIndex(pageIdx + 1)}
             className="rounded border border-[#c6d4cb] bg-white p-1 hover:bg-[#edf3ee] disabled:opacity-40"
-            title="下一页 (⌘/Ctrl + →)"
+            title={tr("下一页 (⌘/Ctrl + →)", "Next page (⌘/Ctrl + →)")}
           >
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
@@ -952,7 +1161,7 @@ window.addEventListener("message", function(ev) {
       {currentFinding && (
         <div className="flex items-center gap-2 border-b border-[#e8d9b5] bg-[#fbf4e1] px-4 py-1.5 text-xs text-[#734f18]">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          <span className="font-medium">本页疑点提示：</span>
+          <span className="font-medium">{tr("本页疑点提示：", "Page issues")}</span>
           <span>{currentFinding.reasons.join(" · ")}</span>
         </div>
       )}
@@ -965,13 +1174,13 @@ window.addEventListener("message", function(ev) {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && void runSearch()}
-              placeholder="全书查找内容（如误识人名/专有名词）"
+              placeholder={tr("全书查找内容（如误识人名/专有名词）", "Search the entire book")}
               className="w-56 rounded border border-[#bfd0c5] bg-white px-2 py-1"
             />
             <input
               value={replaceQuery}
               onChange={(e) => setReplaceQuery(e.target.value)}
-              placeholder="替换为…"
+              placeholder={tr("替换为…", "Replace with…")}
               className="w-56 rounded border border-[#bfd0c5] bg-white px-2 py-1"
             />
             <label className="flex items-center gap-1 text-[#456056]">
@@ -980,22 +1189,19 @@ window.addEventListener("message", function(ev) {
                 checked={caseSensitive}
                 onChange={(e) => setCaseSensitive(e.target.checked)}
               />
-              区分大小写
-            </label>
+              {tr("区分大小写", "Match case")}</label>
             <button
               onClick={runSearch}
               className="rounded border border-[#bfd0c5] bg-white px-2.5 py-1 hover:bg-[#e5ede7]"
             >
-              查找
-            </button>
+              {tr("查找", "Find")}</button>
             <button
               onClick={runReplaceAll}
               disabled={!searchQuery}
               className="rounded bg-[#9e4029] px-2.5 py-1 text-white hover:bg-[#803220] disabled:opacity-40"
             >
-              全书替换
-            </button>
-            <span className="text-[#547063]">命中 {searchResults.length} 页</span>
+              {tr("全书替换", "Replace all")}</button>
+            <span className="text-[#547063]">{tr("命中", "Found on ")}{searchResults.length} {tr("页", " pages")}</span>
           </div>
           {searchResults.length > 0 && (
             <div className="mt-2 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
@@ -1025,7 +1231,7 @@ window.addEventListener("message", function(ev) {
               <button
                 onClick={() => setScanCollapsed(false)}
                 className="rounded p-1.5 text-[#1f5d4b] hover:bg-white"
-                title="展开扫描原页"
+                title={tr("展开扫描原页", "Show scan")}
               >
                 <PanelLeftOpen className="h-4 w-4" />
               </button>
@@ -1033,8 +1239,7 @@ window.addEventListener("message", function(ev) {
                 onClick={() => setScanCollapsed(false)}
                 className="mt-3 text-[11px] font-medium tracking-widest text-[#456056] [writing-mode:vertical-rl] hover:text-[#173c30]"
               >
-                展开扫描原页
-              </button>
+                {tr("展开扫描原页", "Show scan")}</button>
             </div>
           ) : (
             <>
@@ -1047,7 +1252,7 @@ window.addEventListener("message", function(ev) {
                     <button
                       onClick={() => setScanCollapsed(true)}
                       className="rounded p-1 text-[#456056] hover:bg-white hover:text-[#173c30]"
-                      title="折叠扫描原页，扩大编辑与预览区"
+                      title={tr("折叠扫描原页，扩大编辑与预览区", "Hide scan")}
                     >
                       <PanelLeftClose className="h-3.5 w-3.5" />
                     </button>
@@ -1056,17 +1261,7 @@ window.addEventListener("message", function(ev) {
                     </span>
                   </div>
                   <div className="flex items-center gap-1">
-                    <IconTipButton
-                      tip={tr("单页重识（按当前 OCR 引擎重新识别本页）", "Re-OCR this page")}
-                      onClick={() =>
-                        api
-                          .reOcrSinglePage(project.root, currentPage)
-                          .catch((e) => onNotify(String(e), true))
-                      }
-                      className="border border-[#c6d4cb] bg-white"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                    </IconTipButton>
+                    <PageTools key={currentPage} trial engine={project.ocr_selection?.key} root={project.root} page={currentPage} notify={onNotify} reload={reload} disabled={dirty||!payload?.text}/>
                     <IconTipButton
                       tip={tr("全屏放大查看原图", "Open fullscreen zoom lightbox")}
                       disabled={!previewUrl}
@@ -1139,27 +1334,20 @@ window.addEventListener("message", function(ev) {
                     panState.current.active = false;
                     scanClickOrigin.current = null;
                   }}
-                  onWheel={(e) => {
-                    if (e.ctrlKey || e.metaKey) {
-                      e.preventDefault();
-                      setZoom((z) =>
-                        Math.max(
-                          0.5,
-                          Math.min(3, Number((z + (e.deltaY < 0 ? 0.15 : -0.15)).toFixed(2)))
-                        )
-                      );
-                    }
-                  }}
+                  onWheel={wheel}
                 >
                   {previewUrl ? (
+                    <div className="relative mx-auto" style={{width:zoom*100+"%"}}>
                     <img
                       src={previewUrl}
                       alt={`原第 ${currentPage} 页`}
                       draggable={false}
-                      style={{ width: `${zoom * 100}%` }}
+                      style={{width:"100%"}}
                       className="mx-auto max-w-none rounded shadow-sm transition hover:shadow-md"
-                      title="点击查看大图并自由缩放"
+                      title={tr("点击查看大图并自由缩放", "Zoom in")}
                     />
+                    {area&&<span ref={boxRef} className="pointer-events-none absolute rounded-sm border-2 border-amber-600 bg-amber-300/20" style={{left:area[0]*100+"%",top:area[1]*100+"%",width:(area[2]-area[0])*100+"%",height:(area[3]-area[1])*100+"%"}}/>}
+                    </div>
                   ) : (
                     <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-[#547063]">
                       <span>
@@ -1185,7 +1373,7 @@ window.addEventListener("message", function(ev) {
               <div
                 onMouseDown={startDrag}
                 className="w-1.5 cursor-col-resize bg-[#d0dbd3] transition hover:bg-[#2a7560]"
-                title="拖拽调整左右分栏比例"
+                title={tr("拖拽调整左右分栏比例", "Drag to resize")}
               />
             </>
           ))}
@@ -1304,6 +1492,18 @@ window.addEventListener("message", function(ev) {
                           {tr("标点全角规范化", "Normalize full-width punctuation")}
                         </button>
                         <button
+                          onClick={() => void runRustUnwrap(false)}
+                          className="block w-full px-3 py-1.5 text-left font-medium text-[#173c30] hover:bg-[#edf3ee]"
+                        >
+                          {tr("合并本页 OCR 异常断行（按句合并）", "Merge broken OCR lines (page)")}
+                        </button>
+                        <button
+                          onClick={() => void runRustUnwrap(true)}
+                          className="block w-full border-b border-[#e3ece6] px-3 py-1.5 text-left font-medium text-[#1f5d4b] hover:bg-[#edf3ee]"
+                        >
+                          {tr("全书批量修复 OCR 异常断行", "Merge broken OCR lines (book)")}
+                        </button>
+                        <button
                           onClick={() => runHygiene("unwrap_lines")}
                           className="block w-full px-3 py-1.5 text-left hover:bg-[#edf3ee]"
                         >
@@ -1376,11 +1576,11 @@ window.addEventListener("message", function(ev) {
                 <Select
                   value={payload.boundary}
                   onChange={(v) => void changeBoundary(v as Boundary)}
-                  title="切换跨页接段 (⌘/Ctrl + J)"
+                  title={tr("切换跨页接段 (⌘/Ctrl + J)", "Toggle paragraph join (⌘/Ctrl + J)")}
                   options={[
                     { value: "Auto", label: autoJoinText },
-                    { value: "Join", label: "强制接上一段" },
-                    { value: "Separate", label: "强制另起一段" },
+                    { value: "Join", label: tr("强制接上一段", "Join previous") },
+                    { value: "Separate", label: tr("强制另起一段", "Start paragraph") },
                   ]}
                 />
               )}
@@ -1394,8 +1594,18 @@ window.addEventListener("message", function(ev) {
             </div>
           )}
 
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-[#d9e6de] bg-[#fafcf9] px-3 py-2 text-xs text-[#214e3b]">
+            {[false,true].map(v=><button key={String(v)} onClick={()=>{setFocusMode(v);localStorage.setItem(prefKey,v?"focus":"normal");setManual(false);if(rightMode==="reader")setRightMode("edit");}} className={"rounded-md px-2 py-1 "+(focusMode===v?"bg-[#19533e] text-white":"hover:bg-[#ddebe2]")}>{v?tr("集中校对", "Focused"):tr("普通校对", "Normal")}</button>)}
+            {marks.length>0&&<button className="rounded border border-[#d0e0d5] px-2 py-1" onClick={()=>{setManual(!manual);if(rightMode==="reader")setRightMode("edit");}}>{manual?tr("返回行内校对", "Inline review"):tr("编辑原稿", "Edit source")} · {marks.length}</button>}
+            <button onClick={()=>moveMark(-1)} title={tr("上一疑点 ", "Previous issue ")+binding("back")+" / ↑"}>↑</button><button onClick={()=>moveMark(1)} title={tr("下一疑点 ", "Next issue ")+binding("forward")+" / ↓"}>↓</button>
+            <button className="ml-auto" onClick={()=>void undo()}>{tr("撤销", "Undo")}</button>
+            <button onClick={()=>void undo(true)}>{tr("重做", "Redo")}</button>
+            <PageTools key={currentPage} root={project.root} page={currentPage} notify={onNotify} reload={reload} disabled={dirty}/>
+            {selected&&<div className="w-full truncate leading-5 text-[#6f5729]" title={selected.s.reason}>
+              {area?tr("已框出扫描区域", "Scan area highlighted"):tr("定位到原页", "Source page")} · {selected.s.anchor?.second&&<button className="mr-2 underline" onClick={()=>void navigateToPage(selected.continued?selected.page:selected.page+1)}>{tr("跨页", "Across pages ")}{selected.s.original} → {selected.s.replacement}</button>}{selected.s.reason}</div>}
+          </div>
           {/* Editor and/or E-Reader Preview Area */}
-          {spotlight && spotlight.page === currentPage && (
+          {!useInline && spotlight && spotlight.page === currentPage && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8cf8e] bg-[#fef7e0] px-3 py-1.5 text-xs text-[#6d4911]">
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 <Crosshair className="h-3.5 w-3.5 shrink-0 text-[#b47412]" />
@@ -1418,13 +1628,12 @@ window.addEventListener("message", function(ev) {
                   }}
                   className="rounded border border-[#dfb963] bg-white px-2 py-0.5 text-[11px] text-[#6d4911] hover:bg-[#fdf1ca]"
                 >
-                  选中编辑
-                </button>
+                  {tr("选中编辑", "Edit selection")}</button>
                 {onClearSpotlight && (
                   <button
                     onClick={onClearSpotlight}
                     className="rounded p-0.5 opacity-70 hover:opacity-100"
-                    title="关闭定位提示"
+                    title={tr("关闭定位提示", "Close")}
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -1446,15 +1655,15 @@ window.addEventListener("message", function(ev) {
                 {showOriginalDiff && payload?.original_ocr && (
                   <div className="w-1/2 overflow-auto border-r border-[#d5dfd8] bg-[#f6f8f5] p-3">
                     <div className="mb-1.5 text-[11px] font-medium text-[#547063]">
-                      原始 OCR（只读）
-                    </div>
+                      {tr("原始 OCR（只读）", "Raw OCR (read-only)")}</div>
                     <pre className="whitespace-pre-wrap font-sans text-sm leading-7 text-[#4c6258]">
                       {payload.original_ocr}
                     </pre>
                   </div>
                 )}
 
-                <textarea
+                {useInline?<InlineReview text={draftText} marks={marks} focus={focusMode} selected={picked} pick={pick} decide={(m,yes)=>void decide(m,yes)} edit={()=>setManual(true)} wheel={wheel}/>:<textarea
+                  onWheel={wheel}
                   ref={textareaRef}
                   value={draftText}
                   onChange={(e) => handleTextChange(e.target.value)}
@@ -1462,11 +1671,11 @@ window.addEventListener("message", function(ev) {
                   readOnly={payload?.text === null}
                   placeholder={
                     payload?.text === null
-                      ? "本页 OCR 结果尚未返回，请先在「① 识别管理」中执行识别。"
-                      : "在此校对文字。段落间用空行分隔，诗行可用换行分隔。"
+                      ? tr("本页 OCR 结果尚未返回，请先在「① 识别管理」中执行识别。", "Run OCR first to read this page.")
+                      : tr("在此校对文字。段落间用空行分隔，诗行可用换行分隔。", "Separate paragraphs with blank lines and verse with single line breaks.")
                   }
-                  className="flex-1 resize-none bg-white p-4 font-sans text-[14px] leading-7 text-[#152f27] outline-none"
-                />
+                  className="scribe-proof-text flex-1 resize-none bg-white text-[#152f27] outline-none"
+                />}
               </div>
             )}
 
@@ -1487,17 +1696,17 @@ window.addEventListener("message", function(ev) {
                       opacity: 0.72,
                     }}
                   >
-                    <span>
-                      电子书阅读器实时预览 · {project.meta.title || project.title}
+                    <span className="min-w-0 truncate" title={project.meta.title || project.title}>
+                      {tr("电子书阅读器实时预览 ·", "Reader preview · ")}{project.meta.title || project.title}
                     </span>
-                    <span>
-                      {readerVertical ? "竖排 RTL" : "横排 LTR"} · 原第 {currentPage} 页
+                    <span className="ml-2 shrink-0">
+                      {readerVertical ? tr("竖排 RTL", "Vertical RTL") : tr("横排 LTR", "Horizontal LTR")} {tr("· 原第", " · Page ")}{currentPage}{tr(" 页", "")}
                     </span>
                   </div>
                   <iframe
                     ref={readerIframeRef}
-                    title="本页阅读器实时预览"
-                    sandbox="allow-same-origin allow-scripts"
+                    title={tr("本页阅读器实时预览", "Live page preview")}
+                    sandbox="allow-scripts"
                     srcDoc={readerSrcDoc}
                     onLoad={() => {
                       if (spotlight && spotlight.page === currentPage) {
@@ -1513,7 +1722,7 @@ window.addEventListener("message", function(ev) {
 
           {filterMode !== "all" && filteredPages.length > 0 && (
             <div className="flex items-center gap-1 overflow-x-auto border-t border-[#d5dfd8] bg-[#f2f6f1] px-3 py-1.5 text-[11px]">
-              <span className="shrink-0 text-[#547063]">筛选页码：</span>
+              <span className="shrink-0 text-[#547063]">{tr("筛选页码：", "Filter pages")}</span>
               {filteredPages.slice(0, 60).map((p) => (
                 <button
                   key={p}
@@ -1551,15 +1760,13 @@ window.addEventListener("message", function(ev) {
                 onClick={() => void navigateToIndex(pageIdx - 1)}
                 className="rounded border border-white/25 px-2 py-0.5 hover:bg-white/15 disabled:opacity-35"
               >
-                ← 上一页
-              </button>
+                {tr("← 上一页", "← Previous")}</button>
               <button
                 disabled={pageIdx >= pages.length - 1}
                 onClick={() => void navigateToIndex(pageIdx + 1)}
                 className="rounded border border-white/25 px-2 py-0.5 hover:bg-white/15 disabled:opacity-35"
               >
-                下一页 →
-              </button>
+                {tr("下一页 →", "Next →")}</button>
             </div>
             <div className="flex items-center gap-1.5">
               <button
@@ -1567,7 +1774,7 @@ window.addEventListener("message", function(ev) {
                   setLightboxZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))
                 }
                 className="rounded border border-white/25 p-1 hover:bg-white/15"
-                title="缩小 (-)"
+                title={tr("缩小 (-)", "Zoom out (-)")}
               >
                 <ZoomOut className="h-3.5 w-3.5" />
               </button>
@@ -1589,7 +1796,7 @@ window.addEventListener("message", function(ev) {
                   setLightboxZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))
                 }
                 className="rounded border border-white/25 p-1 hover:bg-white/15"
-                title="放大 (+)"
+                title={tr("放大 (+)", "Zoom in (+)")}
               >
                 <ZoomIn className="h-3.5 w-3.5" />
               </button>
@@ -1599,7 +1806,7 @@ window.addEventListener("message", function(ev) {
               <button
                 onClick={() => setLightboxOpen(false)}
                 className="ml-3 rounded border border-white/25 p-1 hover:bg-white/20"
-                title="关闭 (Esc)"
+                title={tr("关闭 (Esc)", "Close (Esc)")}
               >
                 <X className="h-4 w-4" />
               </button>

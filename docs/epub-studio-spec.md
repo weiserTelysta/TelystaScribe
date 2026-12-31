@@ -28,7 +28,16 @@ Because historical literature differs sharply from classical poetry anthologies,
    - Center pane: Every block in the active chapter is directly editable in place (debounced save directly to `edits/{page}.md` or `standalone_chapters`) with a formatting bar for block roles (`Auto`, `Heading(1|2|3)`, `Paragraph`, `Quote`, `Verse`, `Note`, `Caption`, `Ignore`), text alignment (`left`/`center`/`right`), `no_indent`, `page_break_before`, inline bold/italic/superscript, block merge/insert/delete, chapter split/merge, and quick original-scan peek.
    - Right pane: Live e-reader preview (horizontal/vertical, paper/sepia/dark themes, font scale, chapter prev/next, XHTML source toggle) with click-to-focus bidirectional sync back to the center editor.
    - Proofreading Stage also embeds a live single-page reader preview (`源码校对` / `编辑+阅读预览` / `阅读器预览`) so users can verify converted layout and embedded figures immediately while proofreading.
-3. **Typography, Metadata & Cover**:
+3. **Navigable Multi-Level TOC & Pop-Up Footnotes (Deterministic Rust Pipeline)**:
+   - Emits standards-compliant nested `<ol>` in `EPUB/nav.xhtml` (`epub:type="toc"`, `epub:type="landmarks"`, `epub:type="page-list"`) alongside EPUB 2-compatible `EPUB/toc.ncx` (`<spine toc="ncx">`) and in-chapter subheading `#h-*` anchors.
+   - Automatically links entries in OCR'd in-book table-of-contents (`目录`) pages to their target chapter `.xhtml` files.
+   - Hoists page-bottom footnotes (`1 ...`, `① ...`, `[1] ...`, `[^1]: ...`, and `layout.footnotes`) out of the reading flow BEFORE cross-page paragraph continuation so split sentences across pages reconnect cleanly without inline footnote interruptions.
+   - Links inline note references (`$^{n}$`, `<sup>n</sup>`, `[^n]`, `①`..`㊿`, `[n]`, `〔一〕`) across all prose, quote, heading, and verse blocks using per-page matching first (handling per-page renumbering) and chapter-unique fallback, emitting EPUB 3 `epub:type="noteref"` / `<aside epub:type="footnote">` / bidirectional `↩` backlinks.
+   - Automatically detects and hides residual running headers (≥ 4 pages, preserving first occurrence) and sequential standalone page numbers at page boundaries without losing `#p{n}` page anchors, so cross-page paragraph continuation works cleanly.
+   - Uses additive `Layout.footnote_hints` to rejoin unnumbered cross-page footnote continuations into the previous page's `<aside epub:type="footnote">`.
+   - Automatically rejoins OCR physical line wraps (`\n\n`-split mid-sentence prose lines) with adaptive narrow-column detection while protecting title pages/imprints, plus exposes one-click deterministic Rust cleanup (`unwrap_broken_paragraphs`) with automatic `block_overrides` index remapping.
+   - Preflight audit flags unpaired page-bottom footnotes, unfinished cross-page footnotes, and auto-filtered running headers, with one-click targeted AI review on ambiguous pages only.
+4. **Typography, Metadata & Cover**:
    - Full EPUB 3 OPF metadata: `title`, `subtitle`, `author` (`dc:creator`), `translator`, `publisher`, `language` (`zh-Hans` / `zh-Hant` / `zh` / `en`), `description`, `identifier`, `cover` image (`properties="cover-image"`).
    - Theme controls: writing mode (`horizontal` / `vertical` / `both`), font family preset, line height, paragraph indent (`2em` / `0`), CJK vertical rules (`text-combine-upright` for 2-digit numbers, vertical punctuation alignment).
    - Advanced mode: live `theme.css` editor & inspected chapter XHTML preview.
@@ -38,3 +47,11 @@ Because historical literature differs sharply from classical poetry anthologies,
 5. **External Tool Handoff & Validation**:
    - Export always runs `production::validate` (XML well-formedness, unique asset paths across chapters, valid `#note`/`#fn` links, valid `page-list` order, valid cover/manifest entries).
    - One-click reveal or open exported `.epub` in locally installed Sigil / Calibre / system reader.
+
+## 0.4.1 desktop workspaces
+
+The default view renders one continuous chapter. Clicking its text selects the source block and switches to editing. A separate comparison view pairs the chapter editor with the reader. A paragraph expands to its full height. Page navigation and formatting remain available without a permanent metadata bar on each paragraph. The styles tab contains typography, book details, cover and layout history. Reading preferences and the initial workspace, sidebar visibility, preview zoom and preferred export action are stored locally.
+
+The contents panel can flag adjacent chapters that begin on consecutive source pages with a repeated heading. The comparison ignores whitespace. Explicit titles, chapter splits, role overrides and navigation ranks are protected. The review dialog starts with an empty selection. Confirming a selection adds ignore and merge overrides in one structure save. The existing undo and layout history controls restore prior settings. Original OCR, scans and manuscript text remain untouched.
+
+Run `node scripts/proofread/studio.cjs` after the web build with Chrome installed and Playwright on the Node module search path. It exercises the built frontend with mocked Tauri requests and a synthetic book.

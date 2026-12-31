@@ -49,6 +49,12 @@ fn validate(path: &Path, numbers: &[u32], is_md: bool) -> Result<usize, String> 
         .collect();
     files.sort();
     let nav = archive_text(&mut zip, if is_md { "index.md" } else { "EPUB/nav.xhtml" })?;
+    if !is_md {
+        let nav_xml = nav.replacen("<!DOCTYPE html>", "", 1);
+        roxmltree::Document::parse(&nav_xml).map_err(|e| format!("EPUB/nav.xhtml 结构错误。{e}"))?;
+        let ncx = archive_text(&mut zip, "EPUB/toc.ncx")?;
+        roxmltree::Document::parse(&ncx).map_err(|e| format!("EPUB/toc.ncx 结构错误。{e}"))?;
+    }
     if files.is_empty() {
         return Err("导出文件没有章节。".into());
     }
@@ -83,10 +89,20 @@ fn validate(path: &Path, numbers: &[u32], is_md: bool) -> Result<usize, String> 
                     .ok_or("原页锚点缺少页码。")?;
                 pages.push(number);
             }
-            if let Some(reference) = node.attribute("href").and_then(|s| s.strip_prefix('#'))
-                && !ids.contains(reference)
-            {
-                return Err(format!("章节 {file} 有无效注号。"));
+            if let Some(href) = node.attribute("href") {
+                if let Some(reference) = href.strip_prefix('#') {
+                    if !ids.contains(reference) {
+                        return Err(format!("章节 {file} 有无效注号。"));
+                    }
+                } else if href.ends_with(".xhtml")
+                    && !href.contains("://")
+                    && !href.starts_with('/')
+                {
+                    let target_name = format!("EPUB/chapters/{href}");
+                    if zip.by_name(&target_name).is_err() {
+                        return Err(format!("章节 {file} 包含无效目录跳转 {href}。"));
+                    }
+                }
             }
             if let Some(src) = node.attribute("src").and_then(|s| s.strip_prefix("../"))
                 && zip.by_name(&format!("EPUB/{src}")).is_err()
@@ -117,10 +133,6 @@ pub fn publish(project: &Project, base: &Path, direction: Direction) -> Result<O
     let _lock = project.lock()?;
     let pages = project.studio_pages()?;
     let expected_pages: Vec<u32> = pages.iter().map(|p| p.number).collect();
-    let has_extensions = project.root.join("book.json").is_file()
-        || project.root.join("structure.json").is_file()
-        || project.root.join("theme.css").is_file()
-        || project.is_standalone();
     let meta = project.book_meta();
     let structure = project.structure_config();
     let custom_css = project.theme_css();
@@ -138,30 +150,17 @@ pub fn publish(project: &Project, base: &Path, direction: Direction) -> Result<O
     };
     let name = safe_name(title);
     let zip = dir.join(format!("{name}（分章 Markdown）.zip"));
-    if has_extensions {
-        epub::export_markdown_full(&zip, &meta, Some(&structure.block_overrides), &pages)?;
-    } else {
-        epub::export_markdown(&zip, title, &pages)?;
-    }
+    epub::export_markdown_full(&zip, &meta, Some(&structure.block_overrides), &pages)?;
     let chapters = validate(&zip, &expected_pages, true)?;
     for (vertical, label) in [(false, "横排"), (true, "竖排")] {
         if direction != Direction::Both && vertical != (direction == Direction::Vertical) {
             continue;
         }
         let path = dir.join(format!("{name}（{label}）.epub"));
-        if has_extensions {
-            epub::export_epub_full(
-                &path,
-                &meta,
-                &custom_css,
-                Some(&structure.block_overrides),
-                vertical,
-                &pages,
-                Some(&project.root),
-            )?;
-        } else {
-            epub::export_epub(&path, title, vertical, &pages)?;
-        }
+        epub::export_epub_full(
+            &path, &meta, &custom_css, Some(&structure.block_overrides),
+            vertical, &pages, Some(&project.root),
+        )?;
         if validate(&path, &expected_pages, false)? != chapters {
             return Err("导出格式之间的章节数量不一致。".into());
         }
@@ -204,6 +203,7 @@ pub fn publish(project: &Project, base: &Path, direction: Direction) -> Result<O
     if directory.exists() {
         return Err("输出目录已存在，请重试。".into());
     }
+    project.checkpoint("校验发布")?;
     fs::rename(dir, &directory).map_err(|e| format!("无法发布导出文件。{e}"))?;
     Ok(Output {
         directory,

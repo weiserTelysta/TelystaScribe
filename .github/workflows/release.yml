@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - "v*"
+      # The v0.4.2 release uses the Mac DMGs tested and uploaded from the release machine.
+      - "!v0.4.2"
   workflow_dispatch:
 
 permissions:

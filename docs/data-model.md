@@ -57,3 +57,21 @@ API keys are NEVER stored in `ai-config.json` or any project file:
 - **PaddleOCR**: service `"TelystaScribe"`, account `"PaddleOCR AI Studio"` (unchanged from v0.2).
 - **AI Providers**: service `"TelystaScribe"`, account `"ai-provider:<provider_id>"`.
 - **Optional Env Var**: A provider config may specify `api_key_env` (e.g. `DEEPSEEK_API_KEY`) as a fallback when no keyring entry is saved.
+
+## Additional files in 0.4.0
+
+The project format remains 1. Old projects need no migration. Missing optional records use defaults.
+
+| Location | Contents and recovery |
+| --- | --- |
+| Application data · `ocr-plugins.json` | Installed program paths, versions, arguments, available models, enabled flags, preferred key and local-only preference. A project cannot install an executable. |
+| Project · `ocr-engine.json` | Key, model and digest of service configuration. Changing the default leaves a pinned task intact. The queue can also store this selection. |
+| `ocr/chunk-*/request.json` | Ordered source page subset and service identity for a submission. Keep it with the job receipt until adoption or an explicit reset. |
+| `ocr/trial-00001/` | Isolated single-page candidate for page 1. Archived trials have a timestamp suffix. Accepted text is recorded as an edit. Candidate images use content-derived names. |
+| `pages/00001/source.json` | Optional provider, source page and warnings. The optional regions in `layout.json` use fractional image coordinates. A page becomes complete when `ocr.md` is written. |
+| `reading-index.json` | Rebuildable ordered chapters with page and block references, joins and text hashes. The publication pipeline resolves the current manuscript and explicit overrides. |
+| `history/pending.json` | Durable transaction with before and after text and affected suggestions. Opening the book completes interrupted writes under the book lock. An unexpected external edit stops replay. |
+| `history/<timestamp>.json` | Text changes including reversible cross-page operations. Undo, redo and restore create records. The UI lists up to 50 recent changes per page. |
+| `history/layout/` | Named points reference deduplicated snapshots of metadata, structure and CSS. Restoration saves the current state before replay. |
+
+A portable backup is a fresh folder for a completed project. It contains its own `source.pdf` for scanned books. The reader resolves this relative name against the backup folder and the original SHA-256 value is checked during backup. It materializes effective layouts from older batches, so notes and boxes survive without copying temporary remote URLs. The standalone manuscript has no source PDF. The backup does not include global preferences, API keys, models, queue state or pending trials. Store the backup privately because it includes the manuscript, edit history and original scans.

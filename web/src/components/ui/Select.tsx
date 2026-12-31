@@ -1,3 +1,4 @@
+import {useLocale} from "../../lib/i18n";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
@@ -23,9 +24,10 @@ export function Select<T extends string = string>({
   options,
   disabled = false,
   className = "",
-  placeholder = "请选择",
+  placeholder,
   title,
 }: SelectProps<T>) {
+  const {tr} = useLocale();
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<{
     top: number;
@@ -92,7 +94,7 @@ export function Select<T extends string = string>({
         onClick={() => !disabled && setOpen((v) => !v)}
         className={`inline-flex items-center justify-between gap-1.5 rounded-md border border-[#c6d4cb] bg-white px-2.5 py-1 text-left text-xs text-[#173c30] transition hover:border-[#8faea0] hover:bg-[#f7faf8] focus:border-[#1f5d4b] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
       >
-        <span className="truncate">{selected?.label ?? placeholder}</span>
+        <span className="truncate">{selected?.label ?? placeholder ?? tr("请选择","Select")}</span>
         <ChevronDown
           className={`h-3.5 w-3.5 shrink-0 text-[#547063] transition-transform ${
             open ? "rotate-180" : ""

@@ -4,13 +4,20 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use reqwest::header::HeaderValue;
-use telysta_scribe::{paddle, pdf, production, project};
+use telysta_scribe::{ai, ocr, paddle, pdf, production, project};
 
 const USAGE: &str = "Usage:
+  telysta-scribe backup <project-directory> <destination-folder>
+  telysta-scribe plugin-install <plugin.json>
+  telysta-scribe plugin-check <local:id:version:model>
+  telysta-scribe scan <pdf> <project-directory> <pages> <engine>
+  telysta-scribe recognize <project-directory> [engine]
+  telysta-scribe structure <project-directory>
   telysta-scribe [open <project-directory>]
   telysta-scribe submit <sample.pdf> <job-directory> <original-pages>
   telysta-scribe resume <job-directory>
   telysta-scribe import-job <original.pdf> <project-directory> <job-directory> <title>
+  telysta-scribe export-pdf <project-directory> <destination.pdf>
   telysta-scribe export-epub <project-directory> <destination.epub> [--horizontal | --vertical]
   telysta-scribe export-markdown <project-directory> <destination.zip>
   telysta-scribe batch-export <output-directory> <finished-project> [<finished-project> ...]
@@ -29,10 +36,59 @@ fn main() -> ExitCode {
 fn run() -> Result<(), String> {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
     match arguments.as_slice() {
-        [] => launch_desktop(None)?,
-        [command, root] if command == "open" => {
-            launch_desktop(Some(Path::new(root).to_owned()))?
+        [command, root, parent] if command == "backup" => println!(
+            "{}",
+            project::Project::open(Path::new(root))?
+                .backup_book(Path::new(parent))?
+                .display()
+        ),
+        [command, path] if command == "plugin-install" => {
+            let base = project::default_data_dir()?;
+            let mut reg = ocr::Registry::load(&base)?;
+            reg.install(Path::new(path))?;
+            reg.save(&base)?;
+            for p in reg.plugins {
+                for m in &p.models {
+                    println!("{}", p.key(m));
+                }
+            }
         }
+        [command, key] if command == "plugin-check" => println!(
+            "{}",
+            ocr::check(
+                &project::default_data_dir()?,
+                key.to_str().ok_or("invalid key")?
+            )?
+        ),
+        [command, root] if command == "structure" => println!(
+            "{} 章",
+            project::Project::open(Path::new(root))?.build_reading_index()?
+        ),
+        [command, source, root, pages, key] if command == "scan" => {
+            let path = Path::new(source);
+            let count = pdf::page_count(path)?;
+            let book = project::Project::create(
+                Path::new(root),
+                path,
+                count,
+                project::page_ranges(pages.to_str().ok_or("invalid pages")?, count)?,
+                path.file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+            )?;
+            recognize(&book, Some(key.to_str().ok_or("invalid engine")?))?;
+        }
+        [command, root, keys @ ..] if command == "recognize" && keys.len() <= 1 => {
+            recognize(
+                &project::Project::open(Path::new(root))?,
+                keys.first()
+                    .map(|k| k.to_str().ok_or("invalid engine"))
+                    .transpose()?,
+            )?;
+        }
+        [] => launch_desktop(None)?,
+        [command, root] if command == "open" => launch_desktop(Some(Path::new(root).to_owned()))?,
         [help] if help == "-h" || help == "--help" => {
             println!("{USAGE}");
         }
@@ -85,6 +141,13 @@ fn run() -> Result<(), String> {
                 return Err(format!("{failed} 本未完成。"));
             }
         }
+        [command, root, path] if command == "export-pdf" => {
+            telysta_scribe::epub::export_text_pdf(
+                &project::Project::open(Path::new(root))?,
+                Path::new(path),
+                false,
+            )?;
+        }
         [command, root, destination] if command == "export-epub" => {
             let project = project::Project::open(Path::new(root))?;
             project.export(Path::new(destination), project.view_state().vertical)?;
@@ -134,4 +197,22 @@ fn read_token() -> Result<HeaderValue, String> {
         return Err("Expected one AI Studio access token on stdin.".into());
     }
     paddle::authorization(&input)
+}
+
+fn recognize(book: &project::Project, key: Option<&str>) -> Result<(), String> {
+    let base = project::default_data_dir()?;
+    let choice = ocr::choose(&base, book, key)?;
+    if key.is_none() && ocr::pinned(book)?.is_none() && !choice.key.starts_with("local:") {
+        return Err("首次网络识别需明确指定引擎".into());
+    }
+    ocr::run(
+        book,
+        &base,
+        &choice,
+        4,
+        &std::sync::atomic::AtomicBool::new(false),
+        ai::read_paddle_key,
+        |p| println!("{} / {} {}", p.done, p.total, p.message),
+    )?;
+    Ok(())
 }

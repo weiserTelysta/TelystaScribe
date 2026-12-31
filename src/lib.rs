@@ -12,3 +12,6 @@ pub mod queue;
 pub mod reading;
 pub mod review;
 pub mod scheduler;
+pub mod ocr;
+pub mod edition;
+pub mod restore;

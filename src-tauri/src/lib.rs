@@ -7,14 +7,14 @@ use std::sync::{Arc, Condvar, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use telysta_scribe::{
     ai::{
-        self, AiConfig, ConnectionCheck, OcrEngineKind, ProviderConfig, ProviderPreset, RoleTarget,
+        self, AiConfig, ConnectionCheck, ProviderConfig, ProviderPreset, RoleTarget,
         StructureSuggestion,
     },
     book::{
         self, BlockSummary, BookMeta, ChapterSummary, CompiledPreview, PreflightReport,
         ReviewState, StandaloneChapter, StructureConfig,
     },
-    epub, paddle, pdf,
+    epub, ocr, pdf,
     production::{self, Direction, Output},
     project::{self, ChunkStatus, Progress, Project, ProjectSummary, SearchMatch, ViewState},
     queue::{self, Plan, Queue, Status, Task},
@@ -131,6 +131,7 @@ impl AppState {
 
 #[derive(Serialize)]
 struct ProjectDetail {
+    ocr_selection: Option<ocr::Selection>,
     root: String,
     title: String,
     source: String,
@@ -146,6 +147,7 @@ struct ProjectDetail {
 
 #[derive(Serialize)]
 struct PagePayload {
+    regions:Vec<reading::Region>,
     page: u32,
     text: Option<String>,
     original_ocr: Option<String>,
@@ -225,6 +227,7 @@ struct QueueEvent {
 
 fn project_detail(book: &Project) -> ProjectDetail {
     ProjectDetail {
+        ocr_selection:ocr::pinned(book).ok().flatten(),
         root: book.root.to_string_lossy().into_owned(),
         title: book.title.clone(),
         source: book.source.to_string_lossy().into_owned(),
@@ -519,6 +522,8 @@ fn start_project_ocr(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let book = Project::open(Path::new(&root))?;
+    let base=state.data_dir.clone();
+    let selection=ocr::choose(&base,&book,engine_override.as_deref())?;
     let canonical = book.root.clone();
     let pause = Arc::new(AtomicBool::new(false));
     let abort = Arc::new(AtomicBool::new(false));
@@ -535,139 +540,12 @@ fn start_project_ocr(
             },
         );
     }
-    let ai_cfg = ai::load_config(&state.data_dir);
-    let engine = match engine_override.as_deref() {
-        Some("ai_vision") => OcrEngineKind::AiVision,
-        Some("custom_http") => OcrEngineKind::CustomHttp,
-        Some("paddle_ocr") => OcrEngineKind::PaddleOcr,
-        _ => ai_cfg.ocr.engine.clone(),
-    };
-
-    if matches!(engine, OcrEngineKind::AiVision) {
-        let (provider, model) = resolve_vision_ocr_target(&ai_cfg).inspect_err(|_| {
-            state.project_ocr_pauses.lock().unwrap().remove(&canonical);
-        })?;
-        let root_str = canonical.to_string_lossy().into_owned();
-        let app_clone = app.clone();
-        std::thread::spawn(move || {
-            let total = book.pages.len() as u32;
-            let result = book.run_vision_ocr(&provider, &model, &pause, |progress: Progress| {
-                if abort.load(Ordering::Acquire) {
-                    return;
-                }
-                let _ = app_clone.emit(
-                    "ocr-progress",
-                    OcrProgressEvent {
-                        root: root_str.clone(),
-                        done: progress.done,
-                        total: progress.total,
-                        message: progress.message,
-                        finished: false,
-                        error: None,
-                    },
-                );
-            });
-            if abort.load(Ordering::Acquire) {
-                return;
-            }
-            if let Some(st) = app_clone.try_state::<AppState>() {
-                st.project_ocr_pauses.lock().unwrap().remove(&canonical);
-            }
-            let (msg, err) = match result {
-                Ok(scheduler::Outcome::Complete) => ("AI 视觉 OCR 识别已完成".into(), None),
-                Ok(scheduler::Outcome::Paused) => ("AI 视觉 OCR 已暂停并保存已完成页".into(), None),
-                Err(e) => ("AI 视觉 OCR 识别中断".into(), Some(e)),
-            };
-            let _ = app_clone.emit(
-                "ocr-progress",
-                OcrProgressEvent {
-                    root: root_str,
-                    done: book.completed_pages(),
-                    total,
-                    message: msg,
-                    finished: true,
-                    error: err,
-                },
-            );
-        });
-        return Ok(());
-    }
-
-    if matches!(engine, OcrEngineKind::CustomHttp) {
-        if ai_cfg.ocr.custom_url.trim().is_empty() {
-            state.project_ocr_pauses.lock().unwrap().remove(&canonical);
-            return Err("请先在「设置 → OCR 接口」中填写自定义 HTTP OCR 的 Endpoint URL。".into());
-        }
-        let ocr_cfg = ai_cfg.ocr.clone();
-        let root_str = canonical.to_string_lossy().into_owned();
-        let app_clone = app.clone();
-        std::thread::spawn(move || {
-            let total = book.pages.len() as u32;
-            let result = book.run_custom_http_ocr(&ocr_cfg, &pause, |progress: Progress| {
-                if abort.load(Ordering::Acquire) {
-                    return;
-                }
-                let _ = app_clone.emit(
-                    "ocr-progress",
-                    OcrProgressEvent {
-                        root: root_str.clone(),
-                        done: progress.done,
-                        total: progress.total,
-                        message: progress.message,
-                        finished: false,
-                        error: None,
-                    },
-                );
-            });
-            if abort.load(Ordering::Acquire) {
-                return;
-            }
-            if let Some(st) = app_clone.try_state::<AppState>() {
-                st.project_ocr_pauses.lock().unwrap().remove(&canonical);
-            }
-            let (msg, err) = match result {
-                Ok(scheduler::Outcome::Complete) => ("自定义 OCR 识别已完成".into(), None),
-                Ok(scheduler::Outcome::Paused) => ("自定义 OCR 已暂停并保存已完成页".into(), None),
-                Err(e) => ("自定义 OCR 识别中断".into(), Some(e)),
-            };
-            let _ = app_clone.emit(
-                "ocr-progress",
-                OcrProgressEvent {
-                    root: root_str,
-                    done: book.completed_pages(),
-                    total,
-                    message: msg,
-                    finished: true,
-                    error: err,
-                },
-            );
-        });
-        return Ok(());
-    }
-
-    let endpoint = paddle::Endpoint {
-        jobs_url: ai_cfg.ocr.paddle_url.clone(),
-        model: ai_cfg.ocr.paddle_model.clone(),
-    }
-    .normalized();
-    let is_local_paddle = endpoint.jobs_url.starts_with("http://127.0.0.1")
-        || endpoint.jobs_url.starts_with("http://localhost")
-        || endpoint.jobs_url.starts_with("http://[::1]");
-    let token = ai::read_paddle_key().ok();
-    if token.is_none() && !is_local_paddle && !book.has_ocr_history() {
-        state.project_ocr_pauses.lock().unwrap().remove(&canonical);
-        return Err("请先在「设置 → OCR 接口」中保存 OCR Access Token，或切换到 AI 视觉 OCR / 自定义 HTTP OCR。".into());
-    }
-    let limit = limit.unwrap_or(scheduler::DEFAULT_LIMIT).clamp(1, scheduler::MAX_LIMIT);
-    let root_str = canonical.to_string_lossy().into_owned();
-    let app_clone = app.clone();
-    std::thread::spawn(move || {
-        let total = book.pages.len() as u32;
-        let result = book.run_ocr_with_endpoint(
-            token.as_deref(),
-            &endpoint,
-            limit,
-            &pause,
+    let limit=limit.unwrap_or(scheduler::DEFAULT_LIMIT).clamp(1,scheduler::MAX_LIMIT);
+    let root_str=canonical.to_string_lossy().into_owned();
+    let app_clone=app.clone();
+    std::thread::spawn(move||{
+        let total=book.pages.len() as u32;
+        let result=ocr::run(&book,&base,&selection,limit,&pause,ai::read_paddle_key,
             |progress: Progress| {
                 if abort.load(Ordering::Acquire) {
                     return;
@@ -709,35 +587,6 @@ fn start_project_ocr(
         );
     });
     Ok(())
-}
-
-fn resolve_vision_ocr_target(cfg: &AiConfig) -> Result<(ProviderConfig, String), String> {
-    let provider_id = cfg
-        .ocr
-        .vision_provider_id
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .or_else(|| cfg.roles.vision.as_ref().map(|r| r.provider_id.as_str()))
-        .ok_or("请先在「设置 → OCR 引擎」中为 AI 多模态视觉 OCR 选择服务商与模型。")?;
-    let provider = cfg
-        .providers
-        .iter()
-        .find(|p| p.id == provider_id)
-        .cloned()
-        .ok_or("找不到选定的 AI 视觉 OCR 服务商配置。")?;
-    let model = cfg
-        .ocr
-        .vision_model
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| cfg.roles.vision.as_ref().map(|r| r.model.as_str()))
-        .unwrap_or(&provider.default_model)
-        .trim()
-        .to_owned();
-    if model.is_empty() {
-        return Err("请先为 AI 视觉 OCR 指定多模态模型名称。".into());
-    }
-    Ok((provider, model))
 }
 
 #[tauri::command]
@@ -825,136 +674,55 @@ fn abort_project_ocr(
 }
 
 #[tauri::command]
-fn re_ocr_single_page(
-    root: String,
-    page: u32,
-    engine_override: Option<String>,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    let book = Project::open(Path::new(&root))?;
-    let ai_cfg = ai::load_config(&state.data_dir);
-    let engine = match engine_override.as_deref() {
-        Some("ai_vision") => OcrEngineKind::AiVision,
-        Some("custom_http") => OcrEngineKind::CustomHttp,
-        Some("paddle_ocr") => OcrEngineKind::PaddleOcr,
-        _ => ai_cfg.ocr.engine.clone(),
-    };
-    let root_str = book.root.to_string_lossy().into_owned();
-    if matches!(engine, OcrEngineKind::AiVision) {
-        let (provider, model) = resolve_vision_ocr_target(&ai_cfg)?;
-        std::thread::spawn(move || {
-            let total = book.pages.len() as u32;
-            let result = book.re_ocr_page_with_vision(page, &provider, &model, |progress| {
-                let _ = app.emit(
-                    "ocr-progress",
-                    OcrProgressEvent {
-                        root: root_str.clone(),
-                        done: progress.done,
-                        total: progress.total,
-                        message: progress.message,
-                        finished: false,
-                        error: None,
-                    },
-                );
-            });
-            let (msg, err) = match result {
-                Ok(()) => (format!("原第 {page} 页 AI 视觉重识完成"), None),
-                Err(e) => (format!("原第 {page} 页 AI 视觉重识失败"), Some(e)),
-            };
-            let _ = app.emit(
-                "ocr-progress",
-                OcrProgressEvent {
-                    root: root_str,
-                    done: book.completed_pages(),
-                    total,
-                    message: msg,
-                    finished: true,
-                    error: err,
-                },
-            );
-        });
-        return Ok(());
-    }
-    if matches!(engine, OcrEngineKind::CustomHttp) {
-        let ocr_cfg = ai_cfg.ocr.clone();
-        std::thread::spawn(move || {
-            let total = book.pages.len() as u32;
-            let result = book.re_ocr_page_with_custom_http(page, &ocr_cfg, |progress| {
-                let _ = app.emit(
-                    "ocr-progress",
-                    OcrProgressEvent {
-                        root: root_str.clone(),
-                        done: progress.done,
-                        total: progress.total,
-                        message: progress.message,
-                        finished: false,
-                        error: None,
-                    },
-                );
-            });
-            let (msg, err) = match result {
-                Ok(()) => (format!("原第 {page} 页自定义 OCR 重识完成"), None),
-                Err(e) => (format!("原第 {page} 页自定义 OCR 重识失败"), Some(e)),
-            };
-            let _ = app.emit(
-                "ocr-progress",
-                OcrProgressEvent {
-                    root: root_str,
-                    done: book.completed_pages(),
-                    total,
-                    message: msg,
-                    finished: true,
-                    error: err,
-                },
-            );
-        });
-        return Ok(());
-    }
-    let endpoint = paddle::Endpoint {
-        jobs_url: ai_cfg.ocr.paddle_url.clone(),
-        model: ai_cfg.ocr.paddle_model.clone(),
-    }
-    .normalized();
-    let is_local = endpoint.jobs_url.starts_with("http://127.0.0.1")
-        || endpoint.jobs_url.starts_with("http://localhost")
-        || endpoint.jobs_url.starts_with("http://[::1]");
-    let token = ai::read_paddle_key().ok();
-    if token.is_none() && !is_local {
-        return Err("请先在「设置 → OCR 接口」中保存 OCR Access Token。".into());
-    }
-    std::thread::spawn(move || {
-        let total = book.pages.len() as u32;
-        let result = book.re_ocr_page_with_endpoint(page, token.as_deref(), &endpoint, |progress| {
-            let _ = app.emit(
-                "ocr-progress",
-                OcrProgressEvent {
-                    root: root_str.clone(),
-                    done: progress.done,
-                    total: progress.total,
-                    message: progress.message,
-                    finished: false,
-                    error: None,
-                },
-            );
-        });
-        let (msg, err) = match result {
-            Ok(()) => (format!("原第 {page} 页重识完成"), None),
-            Err(e) => (format!("原第 {page} 页重识失败"), Some(e)),
-        };
-        let _ = app.emit(
-            "ocr-progress",
-            OcrProgressEvent {
-                root: root_str,
-                done: book.completed_pages(),
-                total,
-                message: msg,
-                finished: true,
-                error: err,
-            },
-        );
-    });
-    Ok(())
+async fn re_ocr_single_page(root:String,page:u32,engine_override:Option<String>,state:State<'_,AppState>)->Result<(String,String),String>{
+    let base=state.data_dir.clone();
+    blocking(move||ocr::trial(&Project::open(Path::new(&root))?,&base,page,engine_override.as_deref(),|_|{})).await
+}
+
+#[tauri::command]
+fn finish_trial(root:String,page:u32,before:String,accept:bool)->Result<(),String>{
+    let book=Project::open(Path::new(&root))?;
+    ocr::finish_trial(&book,page,before,accept)
+}
+
+#[tauri::command]
+fn plugin_settings(local_only:Option<bool>,state:State<'_,AppState>,plugin:Option<String>,preferred:Option<String>,toggle:Option<(String,String)>)->Result<ocr::Registry,String>{
+    let mut reg=ocr::Registry::load(&state.data_dir)?;
+    if let Some(v)=local_only{reg.local_only=v;}
+    let changed=local_only.is_some()||plugin.is_some()||preferred.is_some()||toggle.is_some();
+    if let Some(path)=plugin {reg.install(Path::new(&path))?;}
+    if let Some(key)=preferred {reg.preferred=(!key.is_empty()).then_some(key);}
+    if let Some((id,v))=toggle && let Some(p)=reg.plugins.iter_mut().find(|p|p.id==id&&p.version==v){p.enabled=!p.enabled;}
+    if changed{reg.save(&state.data_dir)?;}
+    Ok(reg)
+}
+#[tauri::command]
+async fn install_model(model:String,cache:Option<String>,state:State<'_,AppState>)->Result<ocr::Registry,String>{
+    let base=state.data_dir.clone();
+    blocking(move||ocr::install_bundled(&base,&model,cache.as_deref().map(Path::new))).await
+}
+#[tauri::command]
+async fn test_plugin(key:String,state:State<'_,AppState>)->Result<String,String>{
+    let base=state.data_dir.clone();
+    blocking(move||ocr::check(&base,&key)).await
+}
+#[tauri::command]
+async fn backup_book(root:String,parent:String)->Result<String,String>{
+    blocking(move|| Ok(Project::open(Path::new(&root))?.backup_book(Path::new(&parent))?.display().to_string())).await
+}
+#[tauri::command]
+async fn text_history(root:String,page:u32)->Result<Vec<telysta_scribe::edition::Change>,String>{
+    blocking(move||Project::open(Path::new(&root))?.history(page)).await
+}
+#[tauri::command]
+fn restore_text(root:String,id:String,action:String,page:Option<u32>)->Result<ReviewState,String>{
+    let book=Project::open(Path::new(&root))?;
+    if let Some(n)=page && matches!(action.as_str(),"undo"|"redo"){return book.walk_history(n,action=="redo");}
+    book.restore_text(&id,&action)
+}
+#[tauri::command]
+async fn rebuild_index(root:String)->Result<usize,String>{
+    blocking(move||Project::open(Path::new(&root))?.build_reading_index()).await
 }
 
 fn read_single_reading_page(book: &Project, number: u32) -> Option<reading::Page> {
@@ -1000,6 +768,7 @@ async fn load_page_data(root: String, page: u32) -> Result<PagePayload, String> 
             let (_, all_blocks) = summarize_blocks(&book).unwrap_or_default();
             let blocks = all_blocks.into_iter().filter(|b| b.page == page).collect();
             return Ok(PagePayload {
+                regions:vec![],
                 page,
                 text,
                 original_ocr: None,
@@ -1110,6 +879,7 @@ async fn load_page_data(root: String, page: u32) -> Result<PagePayload, String> 
         };
 
         Ok(PagePayload {
+            regions:book.scan_regions(page),
             page,
             text,
             original_ocr,
@@ -1243,6 +1013,7 @@ async fn get_book_studio_state(root: String) -> Result<BookStudioState, String> 
             };
             Some(format!("data:{mime};base64,{}", ai::base64_encode(&bytes)))
         });
+        let cover_data_url=cover_data_url.or_else(||Some(format!("data:image/svg+xml;base64,{}",ai::base64_encode(epub::cover_svg(&meta).as_bytes()))));
         let (toc, blocks) = summarize_blocks(&book).unwrap_or_default();
         Ok(BookStudioState {
             meta,
@@ -1274,6 +1045,19 @@ fn save_structure_config(root: String, config: StructureConfig) -> Result<(), St
 #[tauri::command]
 fn save_theme_css(root: String, css: String) -> Result<(), String> {
     Project::open(Path::new(&root))?.save_theme_css(&css)
+}
+
+#[tauri::command]
+async fn scan_cover(root:String,page:u32,margins:[u32;4],turns:u8)->Result<(),String>{
+    blocking(move|| Project::open(Path::new(&root))?.cover_from_scan(page,margins,turns)).await
+}
+#[tauri::command]
+async fn layout_history(root:String,restore:Option<String>)->Result<Vec<telysta_scribe::restore::Point>,String>{
+    blocking(move|| {
+        let p=Project::open(Path::new(&root))?;
+        if let Some(id)=restore{p.restore_layout(&id)?;}
+        p.layout_points()
+    }).await
 }
 
 #[tauri::command]
@@ -1423,6 +1207,14 @@ fn merge_block_range(
 }
 
 #[tauri::command]
+async fn unwrap_broken_paragraphs(
+    root: String,
+    page: Option<u32>,
+) -> Result<(usize, usize), String> {
+    blocking(move || Project::open(Path::new(&root))?.unwrap_broken_paragraphs(page)).await
+}
+
+#[tauri::command]
 async fn run_epub_preflight(root: String) -> Result<PreflightReport, String> {
     blocking(move || Project::open(Path::new(&root))?.run_preflight()).await
 }
@@ -1467,7 +1259,9 @@ async fn export_single_file(
 ) -> Result<(), String> {
     blocking(move || {
         let book = Project::open(Path::new(&root))?;
-        if format == "markdown" {
+        if format=="pdf"{
+            epub::export_text_pdf(&book,Path::new(&destination),vertical)
+        }else if format == "markdown" {
             book.export_markdown(Path::new(&destination))
         } else {
             book.export(Path::new(&destination), vertical)
@@ -1663,7 +1457,11 @@ fn queue_add_pdfs(
     };
     let dir = state.data_dir.join("projects");
     let path_bufs: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-    let imported = queue::import(path_bufs, &dir, direction, seen);
+    let mut imported = queue::import(path_bufs, &dir, direction, seen);
+    for task in &mut imported.tasks{
+        let book=Project::open(&task.root)?;
+        task.engine=Some(ocr::choose(&state.data_dir,&book,None)?);
+    }
     let added = {
         let mut guard = state.queue.lock().unwrap();
         let q = guard.as_mut().ok_or("任务队列不可用。")?;
@@ -1687,7 +1485,8 @@ fn queue_add_project(
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     let book = Project::open(Path::new(&root))?;
-    let task = Task::new(&book, direction);
+    let mut task = Task::new(&book, direction);
+    if book.completed_pages() as usize != book.pages.len() && !book.is_standalone(){task.engine=Some(ocr::choose(&state.data_dir,&book,None)?);}
     let added = {
         let mut guard = state.queue.lock().unwrap();
         let q = guard.as_mut().ok_or("任务队列不可用。")?;
@@ -1883,6 +1682,7 @@ async fn test_ai_provider(
     provider: ProviderConfig,
     state: State<'_, AppState>,
 ) -> Result<ConnectionCheck, String> {
+    ocr::require_online(&state.data_dir)?;
     let data_dir = state.data_dir.clone();
     let provider_id = provider.id.clone();
     blocking(move || {
@@ -1985,6 +1785,75 @@ fn clear_vision_request_finding(rev: &mut ReviewState, page: u32) {
     rev.findings.retain(|f| !f.reasons.is_empty());
 }
 
+fn build_page_guard_context(
+    book: &Project,
+    page: u32,
+    text: &str,
+    has_vision_image: bool,
+) -> (ai::ProofreadGuardContext, Vec<String>) {
+    let mut ctx = ai::ProofreadGuardContext::from_page_text(text, has_vision_image);
+    let mut extra_hints = Vec::new();
+    if !book.is_standalone() {
+        let nearby:Vec<_>=[page.saturating_sub(1),page,page.saturating_add(1)].into_iter()
+            .filter(|n|book.pages.binary_search(n).is_ok()).filter_map(|n|read_single_reading_page(book,n)).collect();
+        let profile=book.book_meta().profile;
+        let rules=book.structure_config();
+        let sections=reading::sections_with_options(&nearby,&book.title,profile,Some(&rules.block_overrides)).unwrap_or_default();
+        for b in sections.iter().flat_map(|s|&s.blocks).filter(|b|b.starts_page){
+            if b.page.number==page{ctx.joins_previous=b.join;}
+            if b.page.number==page+1{ctx.joins_next=b.join;}
+        }
+        for p in &nearby{
+            if p.number<page {ctx.previous_tail=p.markdown.trim_end().chars().rev().take(300).collect::<String>().chars().rev().collect();}
+            if p.number>page {
+                ctx.next_head=p.markdown.trim_start().chars().take(300).collect();
+                ctx.next_revision=Some(telysta_scribe::edition::revision(&p.markdown));
+            }
+        }
+        for p in [page.saturating_sub(1), page, page.saturating_add(1)] {
+            if p == 0 || book.pages.binary_search(&p).is_err() {
+                continue;
+            }
+            if let Some(rp) = read_single_reading_page(book, p) {
+                for note in rp
+                    .layout
+                    .footnotes
+                    .iter()
+                    .chain(rp.layout.footnote_hints.iter())
+                {
+                    ctx.add_footnote_text(note);
+                }
+                if p != page {
+                    for blk in rp.markdown.split("\n\n").map(str::trim) {
+                        ctx.add_footnote_text(blk);
+                    }
+                }
+            }
+        }
+        // Surface unpaired footnote clue for the active page so AI only fixes genuine missing superscripts
+        if let Some(rp) = read_single_reading_page(book, page) {
+            let inline_refs = text;
+            for note in &rp.layout.footnotes {
+                if let Some(num) = note
+                    .split_whitespace()
+                    .next()
+                    .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    let has_sup = inline_refs.contains(&format!("^{{{num}}}"))
+                        || inline_refs.contains(&format!("<sup>{num}</sup>"))
+                        || inline_refs.contains(&format!("[^{num}]"));
+                    if !has_sup {
+                        extra_hints.push(format!(
+                            "本页版面底部存在第 {num} 条注释，请核对正文中是否存在被误识为普通数字的注号 {num}（切勿凭空添加不存在的注号）"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    (ctx, extra_hints)
+}
+
 fn run_smart_page_proofread(
     book: &Project,
     config: &AiConfig,
@@ -2008,7 +1877,18 @@ fn run_smart_page_proofread(
             .unwrap_or_else(|| (proof_provider.clone(), proof_model.clone()));
         let rendered = pdf::render_page(&book.source, page)?;
         let png = ai::encode_rgba_png(rendered.width, rendered.height, &rendered.rgba, 1200);
-        let outcome = ai::proofread_page_smart(&vp, &vm, page, text, reasons, Some(&png))?;
+        let (guard_ctx, extra_hints) = build_page_guard_context(book, page, text, true);
+        let mut merged_reasons = reasons.to_vec();
+        merged_reasons.extend(extra_hints);
+        let outcome = ai::proofread_page_smart_with_context(
+            &vp,
+            &vm,
+            page,
+            text,
+            &merged_reasons,
+            Some(&png),
+            &guard_ctx,
+        )?;
         return Ok(SmartProofreadOutcome {
             suggestions: outcome.suggestions,
             used_vision: true,
@@ -2017,8 +1897,18 @@ fn run_smart_page_proofread(
     }
 
     // Pass 1: ALWAYS send text only first; let AI decide if it needs the scanned page image
-    let mut outcome =
-        ai::proofread_page_smart(&proof_provider, &proof_model, page, text, reasons, None)?;
+    let (guard_ctx_text, extra_hints) = build_page_guard_context(book, page, text, false);
+    let mut merged_reasons = reasons.to_vec();
+    merged_reasons.extend(extra_hints);
+    let mut outcome = ai::proofread_page_smart_with_context(
+        &proof_provider,
+        &proof_model,
+        page,
+        text,
+        &merged_reasons,
+        None,
+        &guard_ctx_text,
+    )?;
     let mut used_vision = false;
     let mut pending_vision_reason: Option<String> = None;
 
@@ -2034,9 +1924,19 @@ fn run_smart_page_proofread(
             if let Ok(rendered) = pdf::render_page(&book.source, page) {
                 let png =
                     ai::encode_rgba_png(rendered.width, rendered.height, &rendered.rgba, 1200);
-                let mut vis_reasons = reasons.to_vec();
+                let mut vis_reasons = merged_reasons.clone();
                 vis_reasons.push(format!("文本初审 AI 请求重点核对原图：{ask_reason}"));
-                match ai::proofread_page_smart(&vp, &vm, page, text, &vis_reasons, Some(&png)) {
+                let mut guard_ctx_vis = guard_ctx_text.clone();
+                guard_ctx_vis.has_vision_image = true;
+                match ai::proofread_page_smart_with_context(
+                    &vp,
+                    &vm,
+                    page,
+                    text,
+                    &vis_reasons,
+                    Some(&png),
+                    &guard_ctx_vis,
+                ) {
                     Ok(vis) => {
                         used_vision = true;
                         for s in vis.suggestions {
@@ -2074,9 +1974,11 @@ async fn ai_proofread_page(
     use_vision: bool,
     state: State<'_, AppState>,
 ) -> Result<PageProofreadResponse, String> {
+    ocr::require_online(&state.data_dir)?;
     let data_dir = state.data_dir.clone();
     blocking(move || {
         let book = Project::open(Path::new(&root))?;
+    if !book.is_standalone() {book.build_reading_index()?;}
         let text = if book.is_standalone() {
             book.structure_config()
                 .standalone_chapters
@@ -2120,7 +2022,9 @@ fn start_book_ai_proofread(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<usize, String> {
+    ocr::require_online(&state.data_dir)?;
     let book = Project::open(Path::new(&root))?;
+    if !book.is_standalone() {book.build_reading_index()?;}
     let canonical = book.root.clone();
     let config = ai::load_config(&state.data_dir);
     let _check_target = resolve_text_role_target(
@@ -2316,61 +2220,7 @@ fn apply_ai_suggestions_batch(
     items: Vec<(u32, Suggestion)>,
 ) -> Result<(usize, usize, ReviewState), String> {
     let book = Project::open(Path::new(&root))?;
-    let mut grouped: std::collections::BTreeMap<u32, Vec<Suggestion>> =
-        std::collections::BTreeMap::new();
-    for (page, sug) in items {
-        grouped.entry(page).or_default().push(sug);
-    }
-    let mut pages_updated = 0usize;
-    let mut applied_total = 0usize;
-    let mut rev = book.review_state();
-
-    for (page, list) in grouped {
-        let current_opt = if book.is_standalone() {
-            book.structure_config()
-                .standalone_chapters
-                .get((page as usize).saturating_sub(1))
-                .map(|c| c.markdown.clone())
-        } else {
-            book.read_page(page)?
-        };
-        let Some(mut text) = current_opt else {
-            continue;
-        };
-        let mut applied_on_page = 0usize;
-        let mut applied_originals: Vec<String> = Vec::new();
-        for s in list {
-            if text.matches(&s.original).count() == 1 {
-                text = text.replacen(&s.original, &s.replacement, 1);
-                applied_on_page += 1;
-                applied_originals.push(s.original);
-            }
-        }
-        if applied_on_page > 0 {
-            if book.is_standalone() {
-                let mut structure = book.structure_config();
-                if let Some(ch) = structure
-                    .standalone_chapters
-                    .get_mut((page as usize).saturating_sub(1))
-                {
-                    ch.markdown = text;
-                    book.save_structure_config(&structure)?;
-                }
-            } else {
-                book.save_page(page, &text)?;
-            }
-            pages_updated += 1;
-            applied_total += applied_on_page;
-            if let Some(existing) = rev.ai_suggestions.get_mut(&page) {
-                existing.retain(|s| !applied_originals.contains(&s.original));
-                if existing.is_empty() {
-                    rev.ai_suggestions.remove(&page);
-                }
-            }
-        }
-    }
-    book.save_review_state(&rev)?;
-    Ok((pages_updated, applied_total, rev))
+    book.accept_text(items)
 }
 
 #[tauri::command]
@@ -2378,6 +2228,7 @@ async fn ai_suggest_structure(
     root: String,
     state: State<'_, AppState>,
 ) -> Result<Vec<StructureSuggestion>, String> {
+    ocr::require_online(&state.data_dir)?;
     let data_dir = state.data_dir.clone();
     blocking(move || {
         let book = Project::open(Path::new(&root))?;
@@ -2388,10 +2239,24 @@ async fn ai_suggest_structure(
             config.roles.structure.as_ref(),
             config.roles.proofread.as_ref(),
         )?;
-        let inputs: Vec<(String, String)> = blocks
-            .into_iter()
-            .map(|b| (b.key, format!("({}) {}", b.kind, b.preview)))
-            .collect();
+        // Select whole-book structural candidates (front matter + all headings/short structural lines/notes)
+        // instead of truncating at the first 120 raw blocks.
+        let mut inputs: Vec<(String, String)> = Vec::new();
+        for (idx, b) in blocks.into_iter().enumerate() {
+            let char_len = b.text.chars().count();
+            let is_front_matter = idx < 28;
+            let is_structural_candidate = matches!(
+                b.kind.as_str(),
+                "heading1" | "heading2" | "heading3" | "poem_title" | "note_heading" | "note" | "caption"
+            ) || char_len <= 44
+                || b.in_notes;
+            if is_front_matter || is_structural_candidate {
+                inputs.push((b.key, format!("({}) {}", b.kind, b.preview)));
+                if inputs.len() >= 180 {
+                    break;
+                }
+            }
+        }
         ai::suggest_structure(&provider, &model, &inputs)
     })
     .await
@@ -2436,7 +2301,7 @@ pub fn run() {
             start_project_ocr,
             pause_project_ocr,
             abort_project_ocr,
-            re_ocr_single_page,
+            backup_book,re_ocr_single_page,finish_trial,plugin_settings,test_plugin,install_model,restore_text,text_history,rebuild_index,
             load_page_data,
             save_page_text,
             revert_page_to_ocr,
@@ -2450,7 +2315,7 @@ pub fn run() {
             save_book_meta,
             save_structure_config,
             save_theme_css,
-            set_book_cover,
+            set_book_cover,scan_cover,layout_history,
             compile_page_preview,
             compile_chapter_preview,
             update_block_text,
@@ -2459,6 +2324,7 @@ pub fn run() {
             split_block,
             insert_block_after,
             delete_block,
+            unwrap_broken_paragraphs,
             run_epub_preflight,
             save_standalone_chapters,
             publish_project_package,

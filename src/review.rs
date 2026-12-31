@@ -10,11 +10,35 @@ pub struct Request<'a> {
     pub text: &'a str,
     pub reasons: &'a [String],
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SuggestionCategory {
+    #[default]
+    OcrError,
+    Structure,
+    Formatting,
+    Uncertain,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SuggestionConfidence {
+    High,
+    #[default]
+    Medium,
+    Low,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Suggestion {
+    #[serde(default)] pub anchor: Option<crate::edition::Anchor>,
     pub original: String,
     pub replacement: String,
     pub reason: String,
+    #[serde(default)]
+    pub category: SuggestionCategory,
+    #[serde(default)]
+    pub confidence: SuggestionConfidence,
 }
 
 pub trait ReviewProvider {
@@ -161,9 +185,12 @@ mod tests {
                 Ok(["繁注", "虚构", "文"]
                     .into_iter()
                     .map(|word| Suggestion {
+                        anchor:None,
                         original: word.into(),
                         replacement: "集注".into(),
                         reason: "标题".into(),
+                        category: SuggestionCategory::OcrError,
+                        confidence: SuggestionConfidence::High,
                     })
                     .collect())
             }

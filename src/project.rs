@@ -168,7 +168,12 @@ impl Project {
             return Err("项目版本无效或暂不支持。".into());
         }
         validate_pages(&project.pages, project.page_count)?;
+        if project.source == Path::new("source.pdf") || project.source == Path::new("standalone") {
+            project.source = root.join(&project.source);
+        }
         project.root = root;
+        project.recover_layout_snapshot()?;
+        project.recover_edit()?;
         Ok(project)
     }
 
@@ -204,12 +209,9 @@ impl Project {
 
     pub fn revert_page_to_ocr(&self, page: u32) -> Result<(), String> {
         self.require_page(page)?;
-        let edited = self.edited_path(page);
-        match fs::remove_file(edited) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(format!("无法恢复原始 OCR 稿。{error}")),
-        }
+        let raw=self.original_markdown(page)?.ok_or("本页没有原始识别稿。")?;
+        let before=self.read_page(page)?.ok_or("无法读取校对稿。")?;
+        self.commit_text("还原原始 OCR",vec![(page,before,raw)])
     }
 
     pub fn save_page(&self, page: u32, text: &str) -> Result<(), String> {
@@ -217,11 +219,12 @@ impl Project {
         if !self.page_path(page).join("ocr.md").is_file() {
             return Err("本页识别结果尚未返回。".into());
         }
-        write_atomic(&self.edited_path(page), text.as_bytes(), true)
+        self.commit_text("人工校对",vec![(page,self.read_page(page)?.unwrap_or_default(),text.to_string())])
     }
 
     pub fn is_edited(&self, page: u32) -> bool {
         self.edited_path(page).is_file()
+            && self.read_page(page).ok() != self.original_markdown(page).ok()
     }
 
     pub fn assets_dir(&self, page: u32) -> Option<PathBuf> {
@@ -242,13 +245,6 @@ impl Project {
 
     pub fn export(&self, destination: &Path, vertical: bool) -> Result<(), String> {
         let pages = self.studio_pages()?;
-        let has_extensions = self.root.join("book.json").is_file()
-            || self.root.join("structure.json").is_file()
-            || self.root.join("theme.css").is_file()
-            || self.is_standalone();
-        if !has_extensions {
-            return epub::export_epub(destination, &self.title, vertical, &pages);
-        }
         let meta = self.book_meta();
         let structure = self.structure_config();
         let css = self.theme_css();
@@ -265,12 +261,6 @@ impl Project {
 
     pub fn export_markdown(&self, destination: &Path) -> Result<(), String> {
         let pages = self.studio_pages()?;
-        let has_extensions = self.root.join("book.json").is_file()
-            || self.root.join("structure.json").is_file()
-            || self.is_standalone();
-        if !has_extensions {
-            return epub::export_markdown(destination, &self.title, &pages);
-        }
         let meta = self.book_meta();
         let structure = self.structure_config();
         epub::export_markdown_full(destination, &meta, Some(&structure.block_overrides), &pages)
@@ -786,11 +776,11 @@ impl Project {
             .map_err(|_| format!("原第 {page} 页不在项目选页内。"))
     }
 
-    fn page_path(&self, page: u32) -> PathBuf {
+    pub(crate) fn page_path(&self, page: u32) -> PathBuf {
         self.root.join("pages").join(format!("{page:05}"))
     }
 
-    fn edited_path(&self, page: u32) -> PathBuf {
+    pub(crate) fn edited_path(&self, page: u32) -> PathBuf {
         self.root.join("edits").join(format!("{page:05}.md"))
     }
 
@@ -834,12 +824,17 @@ impl Project {
         pause: &AtomicBool,
         report: impl Fn(Progress) + Sync,
     ) -> Result<scheduler::Outcome, String> {
+        self.run_selected_paddle(token,endpoint,limit,pause,report,None)
+    }
+
+    pub(crate) fn run_selected_paddle(&self,token:Option<&str>,endpoint:&paddle::Endpoint,limit:usize,pause:&AtomicBool,report:impl Fn(Progress)+Sync, choice:Option<&crate::ocr::Selection>)->Result<scheduler::Outcome,String>{
         let _lock = self.lock()?;
         self.report("正在检查原 PDF", &report);
         if file_hash(&self.source)? != self.fingerprint {
             return Err("原 PDF 的内容已变化。请用这份文件创建新项目。".into());
         }
         let authorization = token.map(paddle::authorization).transpose()?;
+        if let Some(selected)=choice {crate::ocr::pin(self,selected)?;}
         let ocr = self.root.join("ocr");
         let chunks: Vec<_> = self.pages.chunks(CHUNK_PAGES).collect();
         let pending = (0..chunks.len()).filter(|&i| {
@@ -876,6 +871,32 @@ impl Project {
         });
     }
 
+    fn submission_pages(&self, dir:&Path, selected:&[u32], endpoint:&paddle::Endpoint) -> Result<Vec<u32>,String> {
+        let path=dir.join("request.json");
+        let ep=endpoint.normalized();
+        let provider=format!("{:x}",Sha256::digest(ep.jobs_url.as_bytes()));
+        let received=dir.join("result").is_dir();
+        let split=dir.join("split").is_file();
+        if received || split || dir.join("job.json").exists() || dir.join("submission-started").exists() {
+            if !path.exists() {
+                if received || split { return Ok(selected.to_vec()); }
+                return Err("旧任务缺少服务标识，已保留回执。请核实服务后导入结果或显式重置该批次。".into());
+            }
+            let previous:serde_json::Value=serde_json::from_slice(&fs::read(&path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+            let pages:Vec<u32>=serde_json::from_value(previous["pages"].clone()).map_err(|e|e.to_string())?;
+            if pages.is_empty() || !pages.windows(2).all(|w|w[0]<w[1]) || pages.iter().any(|n|!selected.contains(n))
+                || selected.iter().any(|n|!pages.contains(n)&& !self.page_path(*n).join("ocr.md").is_file())
+                || previous["source"]!=self.fingerprint || (!received && (previous["service"]!=provider || previous["model"]!=ep.model)) {
+                return Err("原批次的服务、模型或选页已变化。请恢复原配置；已保留回执，未重复提交。".into());
+            }
+            return Ok(pages);
+        }
+        let pages:Vec<u32>=selected.iter().copied().filter(|n|!self.page_path(*n).join("ocr.md").is_file()).collect();
+        let request=serde_json::json!({"version":1,"source":self.fingerprint,"service":provider,"model":ep.model,"pages":pages});
+        write_atomic(&path,&serde_json::to_vec(&request).map_err(|e|e.to_string())?,true)?;
+        Ok(pages)
+    }
+
     fn run_chunk(
         &self,
         directory: &Path,
@@ -892,6 +913,11 @@ impl Project {
         {
             return Ok(());
         }
+        // A fresh submission contains only missing pages. From submission onward the
+        // persisted map is authoritative, including during partial result adoption.
+        let map = self.submission_pages(directory, pages, endpoint)?;
+        let pages = map.as_slice();
+        if pages.is_empty() { return Ok(()); }
         let range = if pages.len() == 1 {
             format!("原第 {} 页", pages[0])
         } else {
@@ -929,9 +955,9 @@ impl Project {
 
         if !job_path.exists() && !directory.join("submission-started").exists() {
             self.report(format!("{range} · 正在准备选页"), report);
-            if !sample.exists() {
-                pdf::extract_pages(&self.source, pages, &sample)?;
-            }
+            // An interrupted pre-submit may have left a PDF for a different set of pages.
+            if sample.exists() { fs::remove_file(&sample).map_err(|e| e.to_string())?; }
+            pdf::extract_pages(&self.source, pages, &sample)?;
             if sample.metadata().map_err(|error| error.to_string())?.len()
                 > paddle::MAX_SAMPLE_BYTES
             {
@@ -1076,7 +1102,7 @@ impl Project {
     }
 }
 
-fn supported_asset_path(path: &Path) -> bool {
+pub(crate) fn supported_asset_path(path: &Path) -> bool {
     path.components()
         .all(|part| matches!(part, Component::Normal(_)))
         && path.components().count() == 2
@@ -1128,7 +1154,7 @@ fn validate_pages(pages: &[u32], total: u32) -> Result<(), String> {
     Ok(())
 }
 
-fn file_hash(source: &Path) -> Result<String, String> {
+pub(crate) fn file_hash(source: &Path) -> Result<String, String> {
     let mut file = File::open(source).map_err(|error| format!("无法读取原 PDF。{error}"))?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; 128 * 1024];
@@ -1274,6 +1300,23 @@ pub fn write_atomic(destination: &Path, bytes: &[u8], replace: bool) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn submit_only_missing_and_pin_map_until_adopted() {
+        let tmp=tempfile::tempdir().unwrap();
+        let pdf=tmp.path().join("source.pdf");
+        fs::write(&pdf,b"fixture").unwrap();
+        let book=Project::create(&tmp.path().join("book"),&pdf,24,(1..=24).collect(),"sample".into()).unwrap();
+        for n in 1..=23 {write_atomic(&book.page_path(n).join("ocr.md"),b"local",false).unwrap();}
+        let d=book.root.join("ocr/chunk-00000");
+        let ep=paddle::Endpoint::default();
+        assert_eq!(book.submission_pages(&d,&book.pages,&ep).unwrap(),vec![24]);
+        fs::write(d.join("submission-started"),"").unwrap();
+        let other=paddle::Endpoint{jobs_url:"https://other.invalid".into(),..ep.clone()};
+        assert!(book.submission_pages(&d,&book.pages,&other).is_err());
+        assert!(d.join("submission-started").exists());
+        assert_eq!(book.submission_pages(&d,&book.pages,&ep).unwrap(),vec![24]);
+    }
 
     #[test]
     fn parallel_replay_resumes_on_original_pages_after_pause() {

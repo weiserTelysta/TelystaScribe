@@ -59,6 +59,21 @@ fn write_block(node: Node<'_, '_>, source: &str, output: &mut String) {
                 inline(line, output);
             }
         }
+        "section" if node.attribute("class") == Some("footnotes") => {
+            for child in node.children().filter(Node::is_element) {
+                write_block(child, source, output);
+            }
+            return;
+        }
+        "aside" if node.attribute("class") == Some("footnote") => {
+            let mut note = String::new();
+            for child in node.children().filter(Node::is_element) {
+                write_block(child, source, &mut note);
+            }
+            for line in note.trim_end().lines() {
+                writeln!(output, "> {line}").unwrap();
+            }
+        }
         "div" if node.attribute("class") == Some("notes") => {
             let mut note = String::new();
             for child in node.children().filter(Node::is_element) {
@@ -114,6 +129,7 @@ fn inline(parent: Node<'_, '_>, output: &mut String) {
                 )
                 .unwrap();
             }
+            "a" if child.attribute("class") == Some("footnote-backref") => {}
             "a" => {
                 output.push('[');
                 inline(child, output);

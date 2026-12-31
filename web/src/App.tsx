@@ -35,8 +35,17 @@ export default function App() {
   const [loadingLib, setLoadingLib] = useState(false);
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [stage, setStage] = useState<Stage>("proofread");
-  const [jumpPage, setJumpPage] = useState<number | undefined>(undefined);
+  const [jumpTarget, setJumpTarget] = useState<{
+    page: number;
+    text?: string;
+    seq: number;
+  } | null>(null);
+  const [studioSyncTarget, setStudioSyncTarget] = useState<{
+    page: number;
+    seq: number;
+  } | null>(null);
   const [activePage, setActivePage] = useState<number>(1);
+  const studioFocusRef = useRef<{ page: number; text?: string } | null>(null);
   const [dataReloadNonce, setDataReloadNonce] = useState(0);
   const [aiSpotlight, setAiSpotlight] = useState<{
     page: number;
@@ -49,8 +58,12 @@ export default function App() {
   const [queue, setQueue] = useState<QueueSnapshot | null>(null);
   const [queueOpen, setQueueOpen] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [aiPrefillRange, setAiPrefillRange] = useState<{ range: string; seq: number } | null>(
+    null
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [locale, setLocale] = useState<Locale>(() => loadLocale());
+  useEffect(() => { document.documentElement.lang = locale === "en" ? "en" : "zh-CN"; }, [locale]);
   const [ocrEvents, setOcrEvents] = useState<Record<string, OcrProgressEvent>>({});
   const [aiBookEvents, setAiBookEvents] = useState<
     Record<string, AiProofreadProgressEvent>
@@ -164,11 +177,38 @@ export default function App() {
     try {
       const detail = await api.openProject(root);
       setProject(detail);
+      setActivePage(detail.view.page || detail.pages[0] || 1);
+      setJumpTarget(null);
+      setStudioSyncTarget(null);
+      studioFocusRef.current = null;
       setStage(detail.source_kind === "standalone" ? "studio" : "proofread");
     } catch (e) {
       notify(String(e), true);
     }
   };
+
+  const switchStage = useCallback(
+    (nextStage: Stage) => {
+      if (nextStage === stage) return;
+      if (nextStage === "proofread") {
+        const focus = studioFocusRef.current;
+        const targetPage = focus?.page ?? activePage;
+        setActivePage(targetPage);
+        setJumpTarget({
+          page: targetPage,
+          text: focus?.text,
+          seq: Date.now(),
+        });
+      } else if (nextStage === "studio") {
+        setStudioSyncTarget({
+          page: activePage,
+          seq: Date.now(),
+        });
+      }
+      setStage(nextStage);
+    },
+    [stage, activePage]
+  );
 
   const activeOcr = project ? ocrEvents[project.root] ?? null : null;
   const activeBookAi = project ? aiBookEvents[project.root] ?? null : null;
@@ -219,7 +259,7 @@ export default function App() {
               <nav className="ml-2 flex items-center rounded-lg border border-[#d5dfd8] bg-[#eff4f0] p-0.5 text-xs">
                 {project.source_kind !== "standalone" && (
                   <button
-                    onClick={() => setStage("ocr")}
+                    onClick={() => switchStage("ocr")}
                     className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
                       stage === "ocr"
                         ? "bg-white text-[#173c30] shadow-xs"
@@ -231,7 +271,7 @@ export default function App() {
                   </button>
                 )}
                 <button
-                  onClick={() => setStage("proofread")}
+                  onClick={() => switchStage("proofread")}
                   className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
                     stage === "proofread"
                       ? "bg-white text-[#173c30] shadow-xs"
@@ -244,7 +284,7 @@ export default function App() {
                     : t(locale, "stageProofread")}
                 </button>
                 <button
-                  onClick={() => setStage("studio")}
+                  onClick={() => switchStage("studio")}
                   className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium ${
                     stage === "studio"
                       ? "bg-white text-[#173c30] shadow-xs"
@@ -329,7 +369,10 @@ export default function App() {
             onRefresh={refreshLibrary}
             onOpenProject={(detail, initial) => {
               setProject(detail);
-              setJumpPage(undefined);
+              setActivePage(detail.view.page || detail.pages[0] || 1);
+              setJumpTarget(null);
+              setStudioSyncTarget(null);
+              studioFocusRef.current = null;
               setStage(initial ?? (detail.source_kind === "standalone" ? "studio" : "proofread"));
             }}
             onOpenQueue={() => setQueueOpen(true)}
@@ -344,7 +387,10 @@ export default function App() {
                   ocrProgress={activeOcr}
                   onRefreshProject={refreshCurrentProject}
                   onGoProofread={(page) => {
-                    setJumpPage(page);
+                    if (page !== undefined) {
+                      setActivePage(page);
+                      setJumpTarget({ page, seq: Date.now() });
+                    }
                     setStage("proofread");
                   }}
                   onNotify={notify}
@@ -352,14 +398,18 @@ export default function App() {
               </div>
             )}
             <div className={stage === "proofread" ? "h-full w-full" : "hidden"}>
-              <ProofreadStage
+              <ProofreadStage key={project.root}
                 project={project}
                 active={stage === "proofread"}
-                initialPage={jumpPage}
+                jumpTarget={jumpTarget}
                 reloadNonce={dataReloadNonce}
                 spotlight={aiSpotlight}
                 onClearSpotlight={() => setAiSpotlight(null)}
-                onActivePageChange={setActivePage}
+                onActivePageChange={(page) => {
+                  setActivePage(page);
+                  studioFocusRef.current = { page };
+                }}
+                onContentEdited={() => setDataReloadNonce((n) => n + 1)}
                 onOpenAiDrawer={() => setAiDrawerOpen(true)}
                 onReviewStateChange={(review_state) =>
                   setProject((p) => (p ? { ...p, review_state } : p))
@@ -368,13 +418,28 @@ export default function App() {
               />
             </div>
             <div className={stage === "studio" ? "h-full w-full" : "hidden"}>
-              <EpubStudioStage
+              <EpubStudioStage key={project.root}
                 project={project}
                 active={stage === "studio"}
+                syncPageTarget={studioSyncTarget}
                 reloadNonce={dataReloadNonce}
-                onJumpToProofread={(page) => {
-                  setJumpPage(page);
+                onActivePageChange={(page, text) => {
+                  setActivePage(page);
+                  studioFocusRef.current = { page, text };
+                }}
+                onContentEdited={() => setDataReloadNonce((n) => n + 1)}
+                onJumpToProofread={(page, text) => {
+                  setActivePage(page);
+                  studioFocusRef.current = { page, text };
+                  setJumpTarget({ page, text, seq: Date.now() });
                   setStage("proofread");
+                }}
+                onTargetedAiCheck={(pages) => {
+                  const unique = Array.from(new Set(pages)).sort((a, b) => a - b);
+                  if (unique.length === 0) return;
+                  setAiPrefillRange({ range: unique.join(", "), seq: Date.now() });
+                  setAiDrawerOpen(true);
+                  notify(`已为你定位 ${unique.length} 页体检歧义页（P${unique.slice(0, 6).join(", ")}），可在右侧 AI 助手定向核查。`);
                 }}
                 onNotify={notify}
                 onProjectUpdated={refreshCurrentProject}
@@ -400,18 +465,24 @@ export default function App() {
           project={project}
           stage={stage}
           currentPage={activePage}
+          prefillRange={aiPrefillRange}
           bookAiProgress={activeBookAi}
           onReviewStateChange={(review_state) =>
             setProject((p) => (p ? { ...p, review_state } : p))
           }
           onJumpToPage={(page) => {
-            setJumpPage(page);
             setActivePage(page);
+            setJumpTarget({ page, seq: Date.now() });
             setStage("proofread");
           }}
-          onLocateSuggestion={(page, suggestion) => {
-            setJumpPage(page);
+          onJumpToStudio={(page) => {
             setActivePage(page);
+            setStudioSyncTarget({ page, seq: Date.now() });
+            setStage("studio");
+          }}
+          onLocateSuggestion={(page, suggestion) => {
+            setActivePage(page);
+            setJumpTarget({ page, text: suggestion.original, seq: Date.now() });
             setStage("proofread");
             setAiSpotlight({
               page,
@@ -442,7 +513,9 @@ export default function App() {
       />
 
       {/* Settings, Multi-Provider AI & Auto-Updater Modal */}
-      <SettingsModal
+      <SettingsModal key={locale}
+        project={project}
+        openBook={(root)=>{setSettingsOpen(false);void openProjectByRoot(root);}}
         openModal={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         onNotify={notify}

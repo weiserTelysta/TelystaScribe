@@ -73,7 +73,7 @@ export function LibraryView({
       if (!selected || Array.isArray(selected)) return;
       setBusy(true);
       const count = await api.getPdfPageCount(selected);
-      const stem = selected.split(/[\\/]/).pop()?.replace(/\.pdf$/i, "") ?? "未命名书稿";
+      const stem = selected.split(/[\\/]/).pop()?.replace(/\.pdf$/i, "") ?? tr("未命名书稿", "Untitled");
       setPdfDraft({
         path: selected,
         pageCount: count,
@@ -269,7 +269,7 @@ export function LibraryView({
             <button
               onClick={onRefresh}
               className="rounded-md border border-[#c6d4cb] bg-white p-1.5 text-[#456056] hover:bg-[#edf3ee]"
-              title="刷新书库"
+              title={tr("刷新书库", "Refresh library")}
             >
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             </button>
@@ -281,31 +281,27 @@ export function LibraryView({
           <div className="mt-4 rounded-lg border border-[#c4d5ca] bg-[#edf3ee] p-4">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-sm font-semibold text-[#173c30]">
-                新建扫描 PDF 项目 · 共 {pdfDraft.pageCount} 页
-              </span>
+                {tr("新建扫描 PDF 项目 · 共", "New PDF project · ")}{pdfDraft.pageCount} {tr("页", " pages")}</span>
               <span className="truncate text-xs text-[#547063] max-w-md">{pdfDraft.path}</span>
             </div>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
               <label className="flex flex-col gap-1 text-xs text-[#264d3e]">
-                书名
-                <input
+                {tr("书名", "Title")}<input
                   value={pdfDraft.title}
                   onChange={(e) => setPdfDraft({ ...pdfDraft, title: e.target.value })}
                   className="rounded border border-[#bfd0c5] bg-white px-2.5 py-1.5 text-sm"
                 />
               </label>
               <label className="flex flex-col gap-1 text-xs text-[#264d3e]">
-                原 PDF 页码（留空处理整本）
-                <input
-                  placeholder="如 1-50, 88"
+                {tr("原 PDF 页码（留空处理整本）", "PDF pages (leave empty for the whole book)")}<input
+                  placeholder={tr("如 1-50, 88", "e.g. 1-50, 88")}
                   value={pdfDraft.range}
                   onChange={(e) => setPdfDraft({ ...pdfDraft, range: e.target.value })}
                   className="rounded border border-[#bfd0c5] bg-white px-2.5 py-1.5 text-sm"
                 />
               </label>
               <label className="flex flex-col gap-1 text-xs text-[#264d3e]">
-                排版预设模板
-                <Select
+                {tr("排版预设模板", "Layout preset")}<Select
                   value={pdfDraft.profile}
                   onChange={(v) =>
                     setPdfDraft({ ...pdfDraft, profile: v as BookProfile })
@@ -322,15 +318,13 @@ export function LibraryView({
                   onClick={() => setPdfDraft(null)}
                   className="rounded border border-[#bfd0c5] bg-white px-3 py-1.5 text-sm text-[#456056]"
                 >
-                  取消
-                </button>
+                  {tr("取消", "Cancel")}</button>
                 <button
                   disabled={busy}
                   onClick={confirmCreatePdf}
                   className="rounded bg-[#1f5d4b] px-4 py-1.5 text-sm font-medium text-white hover:bg-[#184b3c]"
                 >
-                  创建项目
-                </button>
+                  {tr("创建项目", "Create project")}</button>
               </div>
             </div>
           </div>
@@ -340,30 +334,26 @@ export function LibraryView({
         {blankDraft && (
           <div className="mt-4 rounded-lg border border-[#c4d5ca] bg-[#edf3ee] p-4">
             <div className="mb-2 text-sm font-semibold text-[#173c30]">
-              新建独立 EPUB 排版项目
-            </div>
+              {tr("新建独立 EPUB 排版项目", "New EPUB project")}</div>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
               <label className="flex flex-col gap-1 text-xs text-[#264d3e]">
-                书名
-                <input
+                {tr("书名", "Title")}<input
                   value={blankDraft.title}
                   onChange={(e) => setBlankDraft({ ...blankDraft, title: e.target.value })}
-                  placeholder="输入书名"
+                  placeholder={tr("输入书名", "Enter a title")}
                   className="rounded border border-[#bfd0c5] bg-white px-2.5 py-1.5 text-sm"
                 />
               </label>
               <label className="flex flex-col gap-1 text-xs text-[#264d3e]">
-                作者（可选）
-                <input
+                {tr("作者（可选）", "Author (optional)")}<input
                   value={blankDraft.author}
                   onChange={(e) => setBlankDraft({ ...blankDraft, author: e.target.value })}
-                  placeholder="作者 / 译者"
+                  placeholder={tr("作者 / 译者", "Author / translator")}
                   className="rounded border border-[#bfd0c5] bg-white px-2.5 py-1.5 text-sm"
                 />
               </label>
               <label className="flex flex-col gap-1 text-xs text-[#264d3e]">
-                排版预设模板
-                <Select
+                {tr("排版预设模板", "Layout preset")}<Select
                   value={blankDraft.profile}
                   onChange={(v) =>
                     setBlankDraft({ ...blankDraft, profile: v as BookProfile })
@@ -380,15 +370,13 @@ export function LibraryView({
                   onClick={() => setBlankDraft(null)}
                   className="rounded border border-[#bfd0c5] bg-white px-3 py-1.5 text-sm text-[#456056]"
                 >
-                  取消
-                </button>
+                  {tr("取消", "Cancel")}</button>
                 <button
                   disabled={busy || !blankDraft.title.trim()}
                   onClick={confirmBlankEpub}
                   className="rounded bg-[#1f5d4b] px-4 py-1.5 text-sm font-medium text-white hover:bg-[#184b3c] disabled:opacity-50"
                 >
-                  创建并进入排版
-                </button>
+                  {tr("创建并进入排版", "Open in Studio")}</button>
               </div>
             </div>
           </div>
@@ -400,10 +388,9 @@ export function LibraryView({
         {projects.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center text-center">
             <BookOpen className="mb-3 h-12 w-12 text-[#8ba498]" />
-            <h2 className="text-lg font-medium text-[#173c30]">书库中尚无项目</h2>
+            <h2 className="text-lg font-medium text-[#173c30]">{tr("书库中尚无项目", "Your library is empty")}</h2>
             <p className="mt-1 max-w-md text-sm text-[#547063]">
-              可点击上方「导入扫描 PDF」开始识别与校对，或直接导入 Markdown / 已有 EPUB 进入专业排版工作台。
-            </p>
+              {tr("可点击上方「导入扫描 PDF」开始识别与校对，或直接导入 Markdown / 已有 EPUB 进入专业排版工作台。", "Import a scanned PDF to start OCR, or open Markdown or an EPUB in Studio.")}</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -437,7 +424,7 @@ export function LibraryView({
                         {item.title}
                       </h3>
                       <p className="mt-0.5 truncate text-xs text-[#547063]">
-                        {item.author || "未填作者"} · {PROFILE_SHORT_LABELS[item.profile] ?? item.profile}
+                        {item.author || tr("未填作者", "Unknown author")} · {PROFILE_SHORT_LABELS[item.profile] ?? item.profile}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
@@ -461,7 +448,7 @@ export function LibraryView({
                           );
                         }}
                         className="rounded p-1 text-[#8ba095] opacity-75 transition hover:bg-[#fceee9] hover:text-[#a63420] hover:opacity-100"
-                        title="删除项目（不删除原 PDF 文件）"
+                        title={tr("删除项目（不删除原 PDF 文件）", "Delete project and keep the source PDF")}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -473,7 +460,7 @@ export function LibraryView({
                       onClick={(e) => e.stopPropagation()}
                       className="mt-2.5 flex items-center justify-between gap-2 rounded-md border border-[#e5c2b8] bg-[#fdf2ef] px-2.5 py-1.5 text-[11px] text-[#8f2e1c]"
                     >
-                      <span>仅删除项目目录，保留原 PDF？</span>
+                      <span>{tr("仅删除项目目录，保留原 PDF？", "Delete the project but keep the source PDF?")}</span>
                       <div className="flex shrink-0 gap-1">
                         <button
                           type="button"
@@ -481,15 +468,14 @@ export function LibraryView({
                           onClick={() => void handleDeleteProject(item)}
                           className="rounded bg-[#a63420] px-2 py-0.5 font-medium text-white hover:bg-[#8a2918] disabled:opacity-50"
                         >
-                          {deletingRoot === item.root ? "删除中…" : "确认删除"}
+                          {deletingRoot === item.root ? tr("删除中…", "Deleting…") : tr("确认删除", "Delete")}
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteRoot(null)}
                           className="rounded border border-[#dfb8ad] bg-white px-2 py-0.5 text-[#547063] hover:bg-[#f7f7f7]"
                         >
-                          取消
-                        </button>
+                          {tr("取消", "Cancel")}</button>
                       </div>
                     </div>
                   )}

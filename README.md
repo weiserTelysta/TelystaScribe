@@ -4,7 +4,7 @@
 
 **Turn scanned PDFs into searchable Chinese ebooks.** TelystaScribe pairs OCR with side-by-side proofreading and EPUB 3 typesetting. You can also start from an existing Markdown or EPUB manuscript.
 
-[Download desktop app](https://github.com/weiserTelysta/TelystaScribe/releases) · [Try the interactive proofreader](https://weisertelysta.github.io/TelystaScribe/#mockReader) · [中文产品页](https://weisertelysta.github.io/TelystaScribe/zh/)
+[Download desktop app](https://github.com/weiserTelysta/TelystaScribe/releases) · [See the desktop interface](https://weisertelysta.github.io/TelystaScribe/#mockReader) · [中文产品页](https://weisertelysta.github.io/TelystaScribe/zh/)
 
 ## Proofread your first book
 
@@ -12,7 +12,7 @@
 2. Compare names, rare characters and notes against the scan. Read both sides of a page break before joining paragraphs. Review individual AI suggestions before applying them.
 3. Preview by chapter. Check the contents, footnotes and verse breaks in horizontal or vertical layout. Export EPUB 3 or Markdown by chapter.
 
-**Development preview** — The 0.4.x desktop build adds local OCR plugins, normal and focused review, shortcut preferences and project backups. Check release notes for the features in each public download.
+**v0.4.2 for macOS** adds local OCR plugins, normal and focused review, customizable shortcuts, project backups, and text PDF export. Download the Apple Silicon or Intel DMG from [the release page](https://github.com/weiserTelysta/TelystaScribe/releases/tag/v0.4.2). Windows remains on v0.3.3 while testing is pending.
 
 ## Key Features
 

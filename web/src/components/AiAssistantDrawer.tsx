@@ -20,6 +20,7 @@ import type {
   ReviewState,
   StructureSuggestion,
   Suggestion,
+  SuggestionCategory,
 } from "../lib/types";
 
 interface Props {
@@ -28,13 +29,24 @@ interface Props {
   project: ProjectDetail;
   stage: "ocr" | "proofread" | "studio";
   currentPage: number;
+  prefillRange?: { range: string; seq: number } | null;
   bookAiProgress: AiProofreadProgressEvent | null;
   onReviewStateChange: (state: ReviewState) => void;
   onJumpToPage: (page: number) => void;
+  onJumpToStudio: (page: number) => void;
   onLocateSuggestion: (page: number, suggestion: Suggestion) => void;
   onProjectDataChanged: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
   onOpenSettings: () => void;
+}
+
+function effectiveCategory(s: Suggestion): SuggestionCategory {
+  return s.category ?? "ocr_error";
+}
+
+function isApplicableTextEdit(s: Suggestion): boolean {
+  const cat = effectiveCategory(s);
+  return cat === "ocr_error" && s.confidence !== "low" && s.replacement !== s.original;
 }
 
 export function AiAssistantDrawer({
@@ -43,9 +55,11 @@ export function AiAssistantDrawer({
   project,
   stage,
   currentPage,
+  prefillRange = null,
   bookAiProgress,
   onReviewStateChange,
   onJumpToPage,
+  onJumpToStudio,
   onLocateSuggestion,
   onProjectDataChanged,
   onNotify,
@@ -58,6 +72,7 @@ export function AiAssistantDrawer({
   const [busyPage, setBusyPage] = useState(false);
   const [startingBook, setStartingBook] = useState(false);
   const [listScope, setListScope] = useState<"page" | "book">("book");
+  const [categoryFilter, setCategoryFilter] = useState<"all" | SuggestionCategory>("all");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -67,10 +82,17 @@ export function AiAssistantDrawer({
 
   useEffect(() => {
     if (open) {
-      setTab(stage === "studio" ? "structure" : "proofread");
+      setTab(stage === "studio" && !prefillRange ? "structure" : "proofread");
       void api.getAiConfig().then(setAiSnapshot).catch(() => {});
     }
-  }, [open, stage]);
+  }, [open, stage, prefillRange]);
+
+  useEffect(() => {
+    if (!prefillRange) return;
+    setTab("proofread");
+    setScope("range");
+    setPageRange(prefillRange.range);
+  }, [prefillRange]);
 
   const switchActiveAiProvider = async (providerId: string) => {
     if (!aiSnapshot) return;
@@ -134,7 +156,7 @@ export function AiAssistantDrawer({
     [allBookSuggestions]
   );
 
-  const displayedGroups = useMemo(
+  const baseGroups = useMemo(
     () =>
       listScope === "page"
         ? pageSuggestions.length > 0
@@ -144,17 +166,69 @@ export function AiAssistantDrawer({
     [listScope, pageSuggestions, currentPage, allBookSuggestions]
   );
 
+  const categoryCounts = useMemo(() => {
+    const counts: Record<"all" | SuggestionCategory, number> = {
+      all: 0,
+      ocr_error: 0,
+      structure: 0,
+      formatting: 0,
+      uncertain: 0,
+    };
+    for (const g of baseGroups) {
+      for (const s of g.suggestions) {
+        counts.all += 1;
+        counts[effectiveCategory(s)] += 1;
+      }
+    }
+    return counts;
+  }, [baseGroups]);
+
+  const displayedGroups = useMemo(() => {
+    const out: {
+      page: number;
+      items: { origIdx: number; suggestion: Suggestion }[];
+    }[] = [];
+    for (const g of baseGroups) {
+      const items = g.suggestions
+        .map((suggestion, origIdx) => ({ origIdx, suggestion }))
+        .filter(
+          ({ suggestion }) =>
+            categoryFilter === "all" || effectiveCategory(suggestion) === categoryFilter
+        );
+      if (items.length > 0) {
+        out.push({ page: g.page, items });
+      }
+    }
+    return out;
+  }, [baseGroups, categoryFilter]);
+
+  const safeBatchItems = useMemo(() => {
+    const items: [number, Suggestion][] = [];
+    for (const g of displayedGroups) {
+      for (const { suggestion } of g.items) {
+        if (effectiveCategory(suggestion) !== "ocr_error") continue;
+        if (suggestion.replacement === suggestion.original) continue;
+        // In "全部" view, only batch-accept high-confidence OCR fixes so uncertain/medium edits stay reviewed.
+        if ((suggestion.confidence ?? "medium") !== "high") {
+          continue;
+        }
+        items.push([g.page, suggestion]);
+      }
+    }
+    return items;
+  }, [displayedGroups, categoryFilter]);
+
   const flatItems = useMemo(() => {
-    const out: { key: string; page: number; idx: number; suggestion: Suggestion }[] = [];
+    const out: { key: string; page: number; origIdx: number; suggestion: Suggestion }[] = [];
     for (const group of displayedGroups) {
-      group.suggestions.forEach((suggestion, idx) => {
+      for (const { origIdx, suggestion } of group.items) {
         out.push({
-          key: `${group.page}:${idx}:${suggestion.original.slice(0, 24)}`,
+          key: `${group.page}:${suggestion.original}:${suggestion.replacement}`,
           page: group.page,
-          idx,
+          origIdx,
           suggestion,
         });
-      });
+      }
     }
     return out;
   }, [displayedGroups]);
@@ -162,7 +236,7 @@ export function AiAssistantDrawer({
   const selectAndLocate = (item: {
     key: string;
     page: number;
-    idx: number;
+    origIdx: number;
     suggestion: Suggestion;
   }) => {
     setSelectedKey(item.key);
@@ -179,6 +253,7 @@ export function AiAssistantDrawer({
   useEffect(() => {
     if (!open || tab !== "proofread") return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if(e.isComposing || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) {
@@ -201,8 +276,11 @@ export function AiAssistantDrawer({
         const prev = flatItems[curIdx <= 0 ? 0 : curIdx - 1];
         if (prev) selectAndLocate(prev);
       } else if (e.key === "Enter" && curIdx >= 0) {
-        e.preventDefault();
         const cur = flatItems[curIdx];
+        if (effectiveCategory(cur.suggestion) !== "ocr_error" || !isApplicableTextEdit(cur.suggestion)) {
+          return;
+        }
+        e.preventDefault();
         const nextCandidate = flatItems[curIdx + 1] ?? flatItems[curIdx - 1] ?? null;
         void acceptItems([[cur.page, cur.suggestion]]).then(() => {
           if (nextCandidate) {
@@ -215,7 +293,7 @@ export function AiAssistantDrawer({
         e.preventDefault();
         const cur = flatItems[curIdx];
         const nextCandidate = flatItems[curIdx + 1] ?? flatItems[curIdx - 1] ?? null;
-        void rejectSingle(cur.page, cur.idx).then(() => {
+        void rejectSingle(cur.page, cur.origIdx).then(() => {
           if (nextCandidate) {
             selectAndLocate(nextCandidate);
           } else {
@@ -330,6 +408,22 @@ export function AiAssistantDrawer({
     }
   };
 
+  const dismissCurrentCategory = async () => {
+    if (categoryFilter === "all" || displayedGroups.length === 0) return;
+    try {
+      let latest = reviewState;
+      for (const group of displayedGroups) {
+        const list = latest.ai_suggestions?.[String(group.page)] ?? [];
+        const remaining = list.filter((s) => effectiveCategory(s) !== categoryFilter);
+        latest = await api.savePageAiSuggestions(project.root, group.page, remaining);
+      }
+      onReviewStateChange(latest);
+      onNotify("已清空当前分类的提示项。");
+    } catch (e) {
+      onNotify(String(e), true);
+    }
+  };
+
   const runStructureAnalysis = async () => {
     setStructBusy(true);
     try {
@@ -387,7 +481,7 @@ export function AiAssistantDrawer({
   };
 
   return (
-    <aside className="fixed top-13 right-0 bottom-7 z-40 flex w-[410px] max-w-[92vw] flex-col border-l border-[#cfdcd3] bg-[#fafbf8] shadow-xl">
+    <aside className="fixed top-13 right-0 bottom-7 z-40 flex w-[min(520px,44vw)] min-w-[360px] max-w-[92vw] flex-col border-l border-[#cfdcd3] bg-[#fafbf8] shadow-xl">
       {/* Drawer Header */}
       <div className="flex items-center justify-between border-b border-[#d5dfd8] bg-[#f2f7f4] px-4 py-2.5">
         <div className="flex items-center gap-2">
@@ -446,7 +540,7 @@ export function AiAssistantDrawer({
           }`}
         >
           <Sparkles className="h-3.5 w-3.5" />
-          {tr("校勘与排版修复", "Proofread & Repair")}
+          {tr("文本校勘", "Text Proofread")}
           {totalBookSuggestions > 0 && (
             <span className="rounded-full bg-[#e3f2eb] px-1.5 py-0.2 text-[10px] text-[#1c5e4b]">
               {totalBookSuggestions}
@@ -462,7 +556,7 @@ export function AiAssistantDrawer({
           }`}
         >
           <LayoutList className="h-3.5 w-3.5" />
-          {tr("EPUB 结构分析", "EPUB Structure")}
+          {tr("语义结构分析", "Structure Analysis")}
           {structSuggestions.length > 0 && (
             <span className="rounded-full bg-[#e3f2eb] px-1.5 py-0.2 text-[10px] text-[#1c5e4b]">
               {structSuggestions.length}
@@ -543,7 +637,7 @@ export function AiAssistantDrawer({
             )}
 
             <div className="flex items-center justify-between gap-2 text-[11px] text-[#547063]">
-              <span>先传纯文字校勘与排版修复；仅当 AI 主动请求时才附原图或标疑页。</span>
+              <span>忠实还原原文：仅修复明确 OCR 错字/断行；结构与排版仅作提示不篡改正文。</span>
               {scope === "current" && project.source_kind !== "standalone" && (
                 <button
                   disabled={busyPage || bookAiRunning}
@@ -626,51 +720,105 @@ export function AiAssistantDrawer({
               </div>
             )}
 
-            {/* Suggestions Header */}
-            <div className="flex items-center justify-between">
-              <div className="inline-flex rounded border border-[#c6d4cb] bg-white p-0.5 text-[11px]">
-                <button
-                  onClick={() => setListScope("page")}
-                  className={`rounded px-2 py-0.5 ${
-                    listScope === "page"
-                      ? "bg-[#1f5d4b] font-medium text-white"
-                      : "text-[#456056]"
-                  }`}
-                >
-                  本页 ({pageSuggestions.length})
-                </button>
-                <button
-                  onClick={() => setListScope("book")}
-                  className={`rounded px-2 py-0.5 ${
-                    listScope === "book"
-                      ? "bg-[#1f5d4b] font-medium text-white"
-                      : "text-[#456056]"
-                  }`}
-                >
-                  全书 ({totalBookSuggestions})
-                </button>
+            {/* Suggestions Header + Category Filter Bar */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex rounded border border-[#c6d4cb] bg-white p-0.5 text-[11px]">
+                  <button
+                    onClick={() => setListScope("page")}
+                    className={`rounded px-2 py-0.5 ${
+                      listScope === "page"
+                        ? "bg-[#1f5d4b] font-medium text-white"
+                        : "text-[#456056]"
+                    }`}
+                  >
+                    本页 ({pageSuggestions.length})
+                  </button>
+                  <button
+                    onClick={() => setListScope("book")}
+                    className={`rounded px-2 py-0.5 ${
+                      listScope === "book"
+                        ? "bg-[#1f5d4b] font-medium text-white"
+                        : "text-[#456056]"
+                    }`}
+                  >
+                    全书 ({totalBookSuggestions})
+                  </button>
+                </div>
+                {safeBatchItems.length > 0 ? (
+                  <button
+                    onClick={() => void acceptItems(safeBatchItems)}
+                    className="inline-flex items-center gap-1 rounded bg-[#1f5d4b] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#184b3c]"
+                    title={
+                      categoryFilter === "all"
+                        ? "为防误改，批量采纳仅应用高置信度 OCR 错字修正，跳过结构/排版/存疑项"
+                        : "批量采纳当前筛选出的 OCR 错字修正"
+                    }
+                  >
+                    <Check className="h-3 w-3" />
+                    {categoryFilter === "all"
+                      ? `采纳高置信错字 (${safeBatchItems.length})`
+                      : `采纳错字 (${safeBatchItems.length})`}
+                  </button>
+                ) : (
+                  categoryFilter !== "all" &&
+                  displayedGroups.length > 0 && (
+                    <button
+                      onClick={() => void dismissCurrentCategory()}
+                      className="rounded border border-[#c6d4cb] bg-white px-2 py-1 text-[11px] text-[#547063] hover:bg-[#edf3ee]"
+                    >
+                      清空本类提示
+                    </button>
+                  )
+                )}
               </div>
-              {displayedGroups.length > 0 && (
-                <button
-                  onClick={() => {
-                    const items: [number, Suggestion][] = displayedGroups.flatMap((g) =>
-                      g.suggestions.map((s) => [g.page, s] as [number, Suggestion])
-                    );
-                    void acceptItems(items);
-                  }}
-                  className="inline-flex items-center gap-1 rounded bg-[#1f5d4b] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#184b3c]"
-                >
-                  <Check className="h-3 w-3" />
-                  采纳当前列表
-                </button>
-              )}
+
+              {/* Categorized Filter Pills */}
+              <div className="flex flex-wrap gap-1 text-[11px]">
+                {(
+                  [
+                    { id: "all", label: "全部" },
+                    { id: "ocr_error", label: "错字" },
+                    { id: "structure", label: "结构" },
+                    { id: "formatting", label: "排版" },
+                    { id: "uncertain", label: "存疑" },
+                  ] as const
+                ).map((pill) => {
+                  const count = categoryCounts[pill.id];
+                  const activePill = categoryFilter === pill.id;
+                  return (
+                    <button
+                      key={pill.id}
+                      onClick={() => setCategoryFilter(pill.id)}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 transition ${
+                        activePill
+                          ? "border-[#1f5d4b] bg-[#1f5d4b] font-medium text-white"
+                          : "border-[#cfdcd3] bg-white text-[#456056] hover:bg-[#edf3ee]"
+                      }`}
+                    >
+                      <span>{pill.label}</span>
+                      <span
+                        className={`rounded-full px-1 text-[10px] ${
+                          activePill ? "bg-white/20 text-white" : "bg-[#edf3ee] text-[#355348]"
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {displayedGroups.length === 0 ? (
               <div className="rounded-lg border border-dashed border-[#cfdcd3] bg-white px-4 py-8 text-center text-[#688075]">
-                <p>当前没有待审阅的 AI 校勘建议。</p>
+                <p>
+                  {categoryCounts.all > 0
+                    ? "当前分类下没有待审阅的建议。"
+                    : "当前没有待审阅的 AI 校勘建议。"}
+                </p>
                 <p className="mt-1 text-[11px] text-[#84998f]">
-                  选择上方范围并点击「开始校勘」，所有建议都会经过原文锚点校验，仅在你点击采纳后写入正文。
+                  选择上方范围并点击「开始校勘」；无明确 OCR 错误时 AI 会保持静默，不强行改动原文。
                 </p>
                 {currentFinding && (
                   <p className="mt-2 text-[11px] text-[#8a5d17]">
@@ -688,13 +836,50 @@ export function AiAssistantDrawer({
                           onClick={() => onJumpToPage(group.page)}
                           className="font-semibold text-[#1f5d4b] hover:underline"
                         >
-                          原第 {group.page} 页（{group.suggestions.length} 条）→ 定位核对
+                          原第 {group.page} 页（{group.items.length} 条）→ 定位核对
                         </button>
                       </div>
                     )}
-                    {group.suggestions.map((s, idx) => {
-                      const itemKey = `${group.page}:${idx}:${s.original.slice(0, 24)}`;
+                    {group.items.map(({ origIdx, suggestion: s }) => {
+                      const itemKey = `${group.page}:${s.original}:${s.replacement}`;
                       const isSelected = selectedKey === itemKey;
+                      const cat = effectiveCategory(s);
+                      const conf = s.confidence ?? "medium";
+                      const isAdvisory = cat === "structure" || cat === "formatting" || s.replacement === s.original;
+
+                      const badgeMeta =
+                        cat === "ocr_error"
+                          ? {
+                              primary:
+                                conf === "high"
+                                  ? "高置信度"
+                                  : conf === "low"
+                                    ? "低置信度"
+                                    : "中置信度",
+                              secondary: "OCR 识别错误",
+                              cls:
+                                conf === "high"
+                                  ? "bg-[#e3f2eb] text-[#175943]"
+                                  : "bg-[#edf4f1] text-[#355348]",
+                            }
+                          : cat === "structure"
+                            ? {
+                                primary: "结构建议",
+                                secondary: "需结合页面类型 · 不改原文",
+                                cls: "bg-[#e9effa] text-[#284b8c]",
+                              }
+                            : cat === "formatting"
+                              ? {
+                                  primary: "低优先级",
+                                  secondary: "排版建议 · 交由样式表控制",
+                                  cls: "bg-[#f1f2ef] text-[#5e6661]",
+                                }
+                              : {
+                                  primary: "存疑",
+                                  secondary: "需对照原页图像核对",
+                                  cls: "bg-[#fdf3de] text-[#8a5d17]",
+                                };
+
                       return (
                         <div
                           key={itemKey}
@@ -705,7 +890,7 @@ export function AiAssistantDrawer({
                             selectAndLocate({
                               key: itemKey,
                               page: group.page,
-                              idx,
+                              origIdx,
                               suggestion: s,
                             })
                           }
@@ -715,14 +900,40 @@ export function AiAssistantDrawer({
                               : "border-[#d5dfd8] bg-white shadow-2xs hover:border-[#8bb3a3]"
                           }`}
                         >
-                          <div className="space-y-1 font-mono text-[11px]">
-                            <div className="rounded bg-[#fceee9] px-1.5 py-0.5 break-all text-[#982f1b] line-through">
+                          {/* Priority & Category Header */}
+                          <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <span className={`rounded px-1.5 py-0.5 font-semibold ${badgeMeta.cls}`}>
+                              {badgeMeta.primary}
+                            </span>
+                            <span className="text-[#5d766b]">{badgeMeta.secondary}</span>
+                            {s.reason.startsWith("【防幻觉") && (
+                              <span className="rounded bg-[#fceee9] px-1.5 py-0.5 font-medium text-[#982f1b]">
+                                Rust 反幻觉拦截
+                              </span>
+                            )}
+                          </div>
+
+                          {isAdvisory ? (
+                            <div className="rounded bg-[#f4f7f5] px-2 py-1 font-mono text-[11px] break-all text-[#264d3e]">
                               {s.original}
                             </div>
-                            <div className="rounded bg-[#e6f4ec] px-1.5 py-0.5 break-all text-[#165742]">
-                              {s.replacement}
+                          ) : (
+                            <div className="space-y-1 font-mono text-[11px]">
+                              <div className="rounded bg-[#fceee9] px-1.5 py-0.5 break-all text-[#982f1b] line-through">
+                                {s.original}
+                              </div>
+                              <div
+                                className={`rounded px-1.5 py-0.5 break-all ${
+                                  cat === "uncertain"
+                                    ? "bg-[#fdf6e4] text-[#7b5214]"
+                                    : "bg-[#e6f4ec] text-[#165742]"
+                                }`}
+                              >
+                                {s.replacement}
+                              </div>
                             </div>
-                          </div>
+                          )}
+
                           <div className="mt-2 flex items-center justify-between gap-2">
                             <span className="flex items-center gap-1 text-[11px] text-[#547063]">
                               {isSelected && (
@@ -734,14 +945,48 @@ export function AiAssistantDrawer({
                               className="flex shrink-0 gap-1"
                               onClick={(e) => e.stopPropagation()}
                             >
+                              {cat === "ocr_error" && s.replacement !== s.original && (
+                                <button
+                                  onClick={() => void acceptItems([[group.page, s]])}
+                                  className="rounded bg-[#1f5d4b] px-2 py-0.5 text-[11px] text-white hover:bg-[#184b3c]"
+                                >
+                                  采纳
+                                </button>
+                              )}
+                              {cat === "uncertain" && (
+                                <>
+                                  {project.source_kind !== "standalone" && (
+                                    <button
+                                      disabled={busyPage}
+                                      onClick={() =>
+                                        void runSinglePageProofread(group.page, true)
+                                      }
+                                      className="rounded bg-[#8a5d17] px-2 py-0.5 text-[11px] text-white hover:bg-[#704b11] disabled:opacity-40"
+                                      title="发送原页扫描图给多模态模型复核"
+                                    >
+                                      送图复核
+                                    </button>
+                                  )}
+                                  {s.replacement !== s.original && (
+                                    <button
+                                      onClick={() => void acceptItems([[group.page, s]])}
+                                      className="rounded border border-[#1f5d4b] px-1.5 py-0.5 text-[11px] text-[#1f5d4b] hover:bg-[#e6f4ec]"
+                                    >
+                                      采纳
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                              {(cat === "structure" || cat === "formatting") && (
+                                <button
+                                  onClick={() => onJumpToStudio(group.page)}
+                                  className="rounded border border-[#bfd0c5] bg-[#f4f8f5] px-2 py-0.5 text-[11px] text-[#1f5d4b] hover:bg-[#e6f4ec]"
+                                >
+                                  去排版调整
+                                </button>
+                              )}
                               <button
-                                onClick={() => void acceptItems([[group.page, s]])}
-                                className="rounded bg-[#1f5d4b] px-2 py-0.5 text-[11px] text-white hover:bg-[#184b3c]"
-                              >
-                                采纳
-                              </button>
-                              <button
-                                onClick={() => void rejectSingle(group.page, idx)}
+                                onClick={() => void rejectSingle(group.page, origIdx)}
                                 className="rounded border border-[#c6d4cb] px-2 py-0.5 text-[11px] text-[#547063] hover:bg-[#edf3ee]"
                               >
                                 忽略

@@ -58,10 +58,17 @@ export interface BookMeta {
   typography: Typography;
 }
 
+export type SuggestionCategory = "ocr_error" | "structure" | "formatting" | "uncertain";
+
+export type SuggestionConfidence = "high" | "medium" | "low";
+
 export interface Suggestion {
+  anchor?: { first: string; second: string; revision: string; next_revision?: string } | null;
   original: string;
   replacement: string;
   reason: string;
+  category?: SuggestionCategory;
+  confidence?: SuggestionConfidence;
 }
 
 export interface Finding {
@@ -83,6 +90,7 @@ export interface ViewState {
 }
 
 export interface ProjectDetail {
+  ocr_selection?: { key: string; model: string } | null;
   root: string;
   title: string;
   source: string;
@@ -120,6 +128,7 @@ export interface BlockSummary {
 }
 
 export interface PagePayload {
+  regions?: { text: string; bounds: [number, number, number, number]; kind: string }[];
   page: number;
   text: string | null;
   original_ocr: string | null;
@@ -133,6 +142,8 @@ export interface PagePayload {
 }
 
 export interface BlockOverride {
+  toc_rank?: number;
+  toc_level?: number;
   role?: BlockRoleOverride | null;
   align?: TextAlign | null;
   no_indent?: boolean;
@@ -211,10 +222,7 @@ export interface PublishOutput {
   warning: boolean;
 }
 
-export type TaskStatus =
-  | "Waiting"
-  | { Failed: string }
-  | { Published: PublishOutput };
+export type TaskStatus = "Waiting" | { Failed: string } | { Published: PublishOutput };
 
 export interface QueueTask {
   root: string;
@@ -342,4 +350,23 @@ export interface OcrProgressEvent {
   message: string;
   finished: boolean;
   error: string | null;
+}
+
+export interface OcrPlugin {
+  id: string;
+  version: string;
+  enabled: boolean;
+  name: string;
+  models: string[];
+  regions: boolean;
+}
+export interface Registry {
+  local_only?: boolean;
+  preferred: string | null;
+  plugins: OcrPlugin[];
+}
+export interface Change {
+  id: string;
+  label: string;
+  pages: [number, string, string][];
 }

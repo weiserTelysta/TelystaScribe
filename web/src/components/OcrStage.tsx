@@ -1,3 +1,4 @@
+import { useEngines, preference } from "./EngineSettings";
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderInput, Pause, Play, RefreshCw, RotateCcw, Square } from "lucide-react";
@@ -23,10 +24,15 @@ export function OcrStage({
 }: Props) {
   const { tr } = useLocale();
   const [chunks, setChunks] = useState<ChunkStatus[]>([]);
-  const [limit, setLimit] = useState(4);
-  const [engineChoice, setEngineChoice] = useState<
-    "default" | "ai_vision" | "custom_http" | "paddle_ocr"
-  >("default");
+  const engines=useEngines();
+  const [limit,setLimit]=useState(()=>Number(preference("limit","4")));
+  const [engineChoice,setEngineChoice]=useState("");
+  useEffect(()=>setEngineChoice(""),[project.root]);
+  useEffect(()=>{
+   const handle=(e:Event)=>{if((e as CustomEvent).detail==="limit")setLimit(Number(preference("limit","4")))};
+   window.addEventListener("scribe-settings",handle);
+   return ()=>window.removeEventListener("scribe-settings",handle);
+  },[]);
   const [pausing, setPausing] = useState(false);
   const running = ocrProgress !== null && !ocrProgress.finished;
 
@@ -78,10 +84,12 @@ export function OcrStage({
     const safeLimit = Math.max(1, Math.min(64, Math.floor(limit) || 1));
     setLimit(safeLimit);
     try {
+      const key=engineChoice || project.ocr_selection?.key || engines.defaultKey;
+      if (!key?.startsWith("local:") && !window.confirm("将向所选服务提交本书未完成的选页，已提交的批次仅查询进度。继续？")) return;
       await api.startProjectOcr(
         project.root,
         safeLimit,
-        engineChoice === "default" ? undefined : engineChoice
+        engineChoice || undefined
       );
     } catch (e) {
       onNotify(String(e), true);
@@ -206,7 +214,8 @@ export function OcrStage({
                 value={engineChoice}
                 onChange={(v) => setEngineChoice(v as typeof engineChoice)}
                 options={[
-                  { value: "default", label: tr("跟随全局设置", "Use Global Setting") },
+                  {value:"",label:project.ocr_selection ? "续跑 · "+project.ocr_selection.model : "跟随设置 · "+engines.label},
+                  ...engines.options,
                   { value: "ai_vision", label: tr("AI 视觉模型 OCR", "AI Vision OCR") },
                   { value: "custom_http", label: tr("自定义 HTTP OCR", "Custom HTTP OCR") },
                   { value: "paddle_ocr", label: tr("PaddleOCR 版面协议", "PaddleOCR Protocol") },

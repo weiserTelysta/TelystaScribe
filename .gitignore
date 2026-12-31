@@ -11,3 +11,4 @@
 /src-tauri/resources/*.dll
 /src-tauri/resources/PDFium-LICENSE.txt
 .DS_Store
+/plugins/*/__pycache__/

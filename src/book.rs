@@ -258,6 +258,8 @@ impl Project {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_else(|| BookMeta {
                 title: self.title.clone(),
+                // v0.2 always exported with the classical verse and annotation rules.
+                profile: if self.is_standalone(){BookProfile::Historical}else{BookProfile::ClassicalPoetry},
                 writing_mode: if self.view_state().vertical {
                     Direction::Vertical
                 } else {
@@ -273,6 +275,8 @@ impl Project {
 
     pub fn save_book_meta(&self, meta: &BookMeta) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(meta).map_err(|e| e.to_string())?;
+        if fs::read(self.root.join(BOOK_META_FILE)).ok().is_some_and(|old|old.as_slice()==&bytes){return Ok(());}
+        self.checkpoint("书目调整前")?;
         write_atomic(&self.root.join(BOOK_META_FILE), &bytes, true)
     }
 
@@ -285,6 +289,8 @@ impl Project {
 
     pub fn save_structure_config(&self, config: &StructureConfig) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(config).map_err(|e| e.to_string())?;
+        if fs::read(self.root.join(STRUCTURE_FILE)).ok().is_some_and(|old|old.as_slice()==&bytes){return Ok(());}
+        self.checkpoint("章节调整前")?;
         write_atomic(&self.root.join(STRUCTURE_FILE), &bytes, true)
     }
 
@@ -293,6 +299,8 @@ impl Project {
     }
 
     pub fn save_theme_css(&self, css: &str) -> Result<(), String> {
+        if fs::read(self.root.join(THEME_CSS_FILE)).ok().is_some_and(|old|old.as_slice()==css.as_bytes()){return Ok(());}
+        self.checkpoint("样式调整前")?;
         write_atomic(&self.root.join(THEME_CSS_FILE), css.as_bytes(), true)
     }
 
@@ -321,7 +329,7 @@ impl Project {
         if bytes.len() > 8_000_000 {
             return Err("封面图片不能超过 8 MB。".into());
         }
-        let rel = format!("assets/cover.{ext}");
+        let rel = format!("assets/cover-{}.{ext}", &crate::edition::digest_bytes(&bytes)[..16]);
         write_atomic(&self.root.join(&rel), &bytes, true)?;
         let mut meta = self.book_meta();
         meta.cover = Some(rel.clone());
@@ -533,6 +541,85 @@ impl Project {
         self.save_structure_config(&structure)
     }
 
+    fn remap_overrides_for_page(
+        overrides: &mut BlockOverrideMap,
+        page: u32,
+        index_map: &[usize],
+    ) {
+        if index_map.is_empty() {
+            return;
+        }
+        let mut next_map = BTreeMap::new();
+        for (k, v) in std::mem::take(overrides) {
+            if let Some((p_str, i_str)) = k.split_once(':')
+                && let (Ok(p), Ok(old_idx)) = (p_str.parse::<u32>(), i_str.parse::<usize>())
+                && p == page
+            {
+                if let Some(&new_idx) = index_map.get(old_idx) {
+                    let new_key = reading::block_key(p, new_idx);
+                    next_map.entry(new_key).or_insert(v);
+                }
+                continue;
+            }
+            next_map.insert(k, v);
+        }
+        *overrides = next_map;
+    }
+
+    /// Deterministically merges OCR physical line-wraps (`\n\n` splitting mid-sentence lines)
+    /// in a single page or across all recognized pages, remapping `structure.json` block
+    /// overrides cleanly. Returns `(pages_updated, total_merges)`.
+    pub fn unwrap_broken_paragraphs(&self, target_page: Option<u32>) -> Result<(usize, usize), String> {
+        let profile = self.book_meta().profile;
+        let mut structure = self.structure_config();
+        let mut overrides_dirty = false;
+        if self.is_standalone() {
+            let mut pages_updated = 0usize;
+            let mut total_merges = 0usize;
+            for (idx, ch) in structure.standalone_chapters.iter_mut().enumerate() {
+                let p = (idx + 1) as u32;
+                if target_page.is_some_and(|tp| tp != p) {
+                    continue;
+                }
+                let (next, merges, map) = reading::unwrap_broken_lines_with_map(&ch.markdown, profile);
+                if merges > 0 {
+                    ch.markdown = next;
+                    Self::remap_overrides_for_page(&mut structure.block_overrides, p, &map);
+                    pages_updated += 1;
+                    total_merges += merges;
+                }
+            }
+            if pages_updated > 0 {
+                self.save_structure_config(&structure)?;
+            }
+            return Ok((pages_updated, total_merges));
+        }
+
+        let pages: Vec<u32> = match target_page {
+            Some(p) => vec![p],
+            None => self.pages.clone(),
+        };
+        let mut pages_updated = 0usize;
+        let mut total_merges = 0usize;
+        for p in pages {
+            let Some(raw) = self.read_page(p)? else {
+                continue;
+            };
+            let (next, merges, map) = reading::unwrap_broken_lines_with_map(&raw, profile);
+            if merges > 0 {
+                self.save_page(p, &next)?;
+                Self::remap_overrides_for_page(&mut structure.block_overrides, p, &map);
+                overrides_dirty = true;
+                pages_updated += 1;
+                total_merges += merges;
+            }
+        }
+        if overrides_dirty {
+            self.save_structure_config(&structure)?;
+        }
+        Ok((pages_updated, total_merges))
+    }
+
     /// Runs an in-studio EPUB 3 preflight audit (metadata, cover, structure, images, notes, chapter length).
     pub fn run_preflight(&self) -> Result<PreflightReport, String> {
         let meta = self.book_meta();
@@ -570,12 +657,44 @@ impl Project {
             issues.push(PreflightIssue {
                 severity: "info".into(),
                 category: "封面".into(),
-                message: "尚未设置电子书封面图片。".into(),
+                message: "将用书名和作者自动生成封面，也可在书目中替换。".into(),
                 chapter_index: None,
                 page: None,
                 block_key: None,
             });
         }
+
+        let running_artifacts = reading::detect_running_artifacts(&pages, &meta.title);
+        if !running_artifacts.is_empty() {
+            let affected_pages: BTreeSet<u32> = running_artifacts.iter().map(|(p, _)| *p).collect();
+            issues.push(PreflightIssue {
+                severity: "info".into(),
+                category: "页眉页码".into(),
+                message: format!(
+                    "已自动识别并隐藏 {} 处残留页眉/页码（涉及 {} 页），不再阻断跨页接段。",
+                    running_artifacts.len(),
+                    affected_pages.len()
+                ),
+                chapter_index: None,
+                page: affected_pages.first().copied(),
+                block_key: None,
+            });
+        }
+
+        // Precompute inline footnote refs per page so we can flag unpaired footnotes accurately.
+        let mut page_inline_refs: BTreeMap<u32, BTreeSet<String>> = BTreeMap::new();
+        for section in &sections {
+            for block in &section.blocks {
+                if !block.in_notes && !block.hoisted_footnote && block.kind != reading::Kind::Ignored
+                {
+                    page_inline_refs
+                        .entry(block.page.number)
+                        .or_default()
+                        .extend(reading::extract_inline_ref_keys(block.text));
+                }
+            }
+        }
+        let mut checked_layout_fn_pages: BTreeSet<u32> = BTreeSet::new();
 
         for (sec_idx, section) in sections.iter().enumerate() {
             let visible_blocks = section
@@ -640,8 +759,96 @@ impl Project {
                         ),
                         chapter_index: Some(sec_idx),
                         page: Some(block.page.number),
-                        block_key: Some(key),
+                        block_key: Some(key.clone()),
                     });
+                }
+
+                // Check unpaired hoisted footnote definitions (hints that OCR flattened superscript into bare digit)
+                if block.hoisted_footnote
+                    && !block.join
+                    && let Some((fn_key, marker)) = reading::footnote_def_key(block.text)
+                {
+                    let alt_num = fn_key.strip_prefix("circ:").map(|n| format!("num:{n}"));
+                    let has_ref = |p: u32| {
+                        page_inline_refs.get(&p).is_some_and(|set| {
+                            set.contains(&fn_key)
+                                || alt_num.as_ref().is_some_and(|a| set.contains(a))
+                        })
+                    };
+                    if !has_ref(block.page.number)
+                        && !block
+                            .page
+                            .number
+                            .checked_sub(1)
+                            .is_some_and(has_ref)
+                    {
+                        issues.push(PreflightIssue {
+                            severity: "warning".into(),
+                            category: "注释核对".into(),
+                            message: format!(
+                                "原第 {} 页底部存在注释「{}」，但正文未检出对应上标注号（疑似 OCR 将上标识成了普通数字或漏识）。",
+                                block.page.number, marker
+                            ),
+                            chapter_index: Some(sec_idx),
+                            page: Some(block.page.number),
+                            block_key: Some(key.clone()),
+                        });
+                    }
+                    // Flag unfinished hoisted footnote when next page doesn't have an automatic continuation
+                    let tail = block
+                        .text
+                        .trim_end()
+                        .trim_end_matches(['」', '』', '”', '’', '》', '）', ')', '】', '〕', '"']);
+                    if !tail.is_empty()
+                        && !tail.ends_with(['。', '！', '？', '!', '?', '.', '…'])
+                        && !section.blocks.iter().any(|b| {
+                            b.page.number == block.page.number.saturating_add(1)
+                                && b.hoisted_footnote
+                                && b.join
+                        })
+                    {
+                        issues.push(PreflightIssue {
+                            severity: "info".into(),
+                            category: "跨页长注".into(),
+                            message: format!(
+                                "原第 {} 页末尾注释未以句末标点结束，请核对第 {} 页底部是否存在无编号续注。",
+                                block.page.number,
+                                block.page.number + 1
+                            ),
+                            chapter_index: Some(sec_idx),
+                            page: Some(block.page.number),
+                            block_key: Some(key.clone()),
+                        });
+                    }
+                }
+                if checked_layout_fn_pages.insert(block.page.number) {
+                    for note in &block.page.layout.footnotes {
+                        if block.page.markdown.contains(note) {
+                            continue;
+                        }
+                        if let Some((fn_key, marker)) = reading::footnote_def_key(note) {
+                            let alt_num = fn_key.strip_prefix("circ:").map(|n| format!("num:{n}"));
+                            let has_ref = page_inline_refs
+                                .get(&block.page.number)
+                                .is_some_and(|set| {
+                                    set.contains(&fn_key)
+                                        || alt_num.as_ref().is_some_and(|a| set.contains(a))
+                                });
+                            if !has_ref {
+                                issues.push(PreflightIssue {
+                                    severity: "warning".into(),
+                                    category: "注释核对".into(),
+                                    message: format!(
+                                        "原第 {} 页版面脚注「{}」未在正文检出对应注号，请核对正文是否漏标上标。",
+                                        block.page.number, marker
+                                    ),
+                                    chapter_index: Some(sec_idx),
+                                    page: Some(block.page.number),
+                                    block_key: Some(key.clone()),
+                                });
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -734,13 +941,21 @@ h1 {{ font-size: 1.55em; }}
 h2 {{ font-size: 1.28em; }}
 h3 {{ font-size: 1.06em; }}
 p {{ margin-block: 0.48em; orphans: 2; widows: 2; overflow-wrap: break-word; word-wrap: break-word; }}
-main > p {{ text-indent: {indent:.2}em; }}
-main > p.caption, main > p:only-child {{ text-indent: 0; }}
+main > p, main > .ts-block > p {{ text-indent: {indent:.2}em; }}
+main > p.caption, main > p:only-child, main > .ts-block > p.caption {{ text-indent: 0; }}
 blockquote {{ margin-block: 0.9em; margin-inline: 1.6em; padding-inline-start: 0.9em; border-inline-start: 2px solid #9aa8a0; color: #36453f; }}
 .poem {{ margin-block: 1em 1.3em; margin-inline-start: 1.4em; line-height: {line_height:.2}; }}
 .verse-line {{ display: block; break-inside: avoid; }}
-.notes {{ font-size: 0.91em; line-height: 1.75; }}
-.notes p {{ margin-block: 0.55em; }}
+.notes, .footnotes {{ font-size: 0.91em; line-height: 1.75; }}
+.notes p, aside.footnote p {{ margin-block: 0.55em; text-indent: 0; }}
+section.footnotes {{ margin-top: 2em; padding-top: 0.8em; border-top: 1px solid #c9d4cd; }}
+section.footnotes > h3 {{ font-size: 1.02em; margin-block: 0 0.6em; }}
+aside.footnote {{ margin-block: 0.45em; }}
+.fn-num {{ font-weight: 600; margin-inline-end: 0.25em; }}
+.noteref {{ text-decoration: none; }}
+.footnote-backref {{ text-decoration: none; font-size: 0.85em; opacity: 0.72; margin-inline-start: 0.35em; }}
+p.toc-entry {{ text-indent: 0; line-height: 1.9; }}
+a.toc-link {{ text-decoration: none; border-bottom: 1px dotted currentColor; }}
 sup {{ font-size: 0.74em; line-height: 0; }}
 a {{ color: inherit; text-decoration: underline; text-decoration-thickness: .05em; text-underline-offset: .14em; }}
 .poem a, h2 a {{ font-size: .8em; line-height: 0; font-weight: normal; }}
@@ -1366,5 +1581,30 @@ mod tests {
         assert!(report.chapters >= 1);
         assert!(report.issues.iter().any(|i| i.category == "元数据"));
         assert!(report.issues.iter().any(|i| i.category == "封面"));
+    }
+}
+
+impl Project {
+    /// Crop margins are percentages of the unrotated scan. The PDF itself is never modified.
+    pub fn cover_from_scan(&self,page:u32,margins:[u32;4],turns:u8)->Result<(),String>{
+        if self.is_standalone()||margins.iter().any(|&v|v>45)||turns>3{return Err("原页或裁剪范围无效".into());}
+        let _lock=self.lock()?;
+        let p=crate::pdf::render_page(&self.source,page)?;
+        let [l,t,r,b]=margins;
+        let (x,y)=(p.width*l/100,p.height*t/100);
+        let (w,h)=(p.width-x-p.width*r/100,p.height-y-p.height*b/100);
+        let (nw,nh)=if turns%2==1{(h,w)}else{(w,h)};
+        let mut out=vec![0;(w*h*4)as usize];
+        for j in 0..h{for i in 0..w{
+            let(u,v)=match turns{1=>(h-j-1,i),2=>(w-i-1,h-j-1),3=>(j,w-i-1),_=>(i,j)};
+            let from=(((j+y)*p.width+i+x)*4)as usize;
+            let to=((v*nw+u)*4)as usize;
+            out[to..to+4].copy_from_slice(&p.rgba[from..from+4]);
+        }}
+        let png=crate::ai::encode_rgba_png(nw,nh,&out,1400);
+        let rel=format!("assets/cover-{}.png",&crate::edition::digest_bytes(&png)[..16]);
+        write_atomic(&self.root.join(&rel),&png,true)?;
+        let mut meta=self.book_meta();meta.cover=Some(rel);
+        self.save_book_meta(&meta)
     }
 }

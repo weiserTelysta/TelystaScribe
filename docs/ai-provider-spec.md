@@ -2,8 +2,17 @@
 
 ## 1. Guiding Principles
 
-1. **Never Silently Modify Source Text**: AI suggestions are advisory only. Neither `pages/*/ocr.md` nor `edits/*.md` may be mutated without explicit user approval (single accept or explicit batch accept).
-2. **Grounded Suggestions**: Every text suggestion must specify `{ original, replacement, reason }`. The Rust backend discards any suggestion where `original` is empty, `replacement == original`, `reason` is blank, or `original` does not match uniquely in the target page text.
+1. **Strict Role Separation**: *"校勘负责忠实还原原文，结构分析负责理解原文，排版负责呈现原文。"*
+   - Text Proofreading (`proofread`) fixes only clear OCR misrecognitions, omissions, garbled text, broken wraps, and pseudo-LaTeX text blocks — never polishing prose, stripping Markdown `#` headings, or mutating spaces/kerning for personal aesthetic preferences. Returns `[]` when no clear OCR error exists.
+   - Semantic Structure Analysis (`structure`) classifies front matter, foreign titles, prefaces, TOC pages, multi-level chapters, notes, and running headers/page numbers into reversible `structure.json` overrides without modifying raw text.
+2. **Never Silently Modify Source Text**: AI suggestions are advisory only. Neither `pages/*/ocr.md` nor `edits/*.md` may be mutated without explicit user approval (single accept or explicit batch accept).
+3. **Grounded & Categorized Suggestions with Deterministic Rust Anti-Hallucination Guards**: Every suggestion carries `{ original, replacement, reason, category, confidence }` where `category` is `ocr_error | structure | formatting | uncertain` and `confidence` is `high | medium | low`. The Rust backend (`filter_grounded_suggestions_with_context`) enforces 5 deterministic guards:
+   - Discards ungrounded/non-unique edits;
+   - Downgrades `#`-stripping edits to non-mutating `structure` advisories and whitespace-only aesthetic tweaks to `formatting` advisories;
+   - Cross-validates any newly added footnote superscript/marker against real footnotes on the current & adjacent pages (blocking phantom footnote hallucinations);
+   - Caps edit-distance & net character additions (blocking rewrite/fabrication hallucinations);
+   - Gates text-only numeric/date mutations into `uncertain` until verified against the scanned page image.
+   - Bulk accept applies only `ocr_error` fixes (high-confidence only in "全部" view) and never mutates text for `structure`, `formatting`, or `uncertain` cards.
 3. **Minimal Data Exposure**: Text proofreading sends only the target page text, static issue reasons, and optional brief surrounding context — never filesystem paths, credentials, or unrelated books. Multimodal image review only sends a rendered PNG of the explicitly requested suspect page.
 4. **Zero Plaintext Secrets**: API keys are stored exclusively in OS keyring (`service="TelystaScribe"`, `account="ai-provider:<id>"`) or read from user-configured environment variables.
 
